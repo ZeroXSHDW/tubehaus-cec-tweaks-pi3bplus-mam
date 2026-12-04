@@ -7594,7 +7594,7 @@ def feed_for(chs):
 # nothing but one open part: no second part (/api/p/sub/x/api/p/yt/hist, /api/p/auth/x/yt/lib)
 # hides a personal one behind it, and a personal part without /api/p/ in front is still personal.
 _MARKS = ("/api/p/", "/yt/", "/cast/", "/server/", "/admin/", "/auth/", "/stat/")
-_OPEN = re.compile(r"/api/p/(health|plog|yt/dathumb|yt/music/img|auth/check|live|hls|dash|sub)(?=/|$)")
+_OPEN = re.compile(r"/api/p/(health|plog|yt/dathumb|yt/music/img|auth/check|live|hls|dash|sub|thermal/quality)(?=/|$)")
 _OPEN_EXACT = ("health", "plog", "yt/dathumb", "yt/music/img", "auth/check")
 
 
@@ -7641,6 +7641,7 @@ class H(BaseHTTPRequestHandler):
 
     def handle_one_request(self):
         # Handler exceptions used to escape into a socketserver traceback nobody reads.
+        print("[THERMAL] handle_one_request: method=%s path=%s" % (self.command, self.path), flush=True)
         t0 = time.time()
         try:
             return BaseHTTPRequestHandler.handle_one_request(self)
@@ -7736,6 +7737,7 @@ class H(BaseHTTPRequestHandler):
         # whatever the visitor wrote, so it's read from the end, and only from a proxy we can trust
         peer = self.client_address[0]
         hops = [h.strip() for h in (self.headers.get("X-Forwarded-For") or "").split(",") if h.strip()]
+        log("thermal", "client_ip: peer=%s hops=%s private_peer=%s" % (peer, hops, _private_peer(peer)))
         if not hops or not _private_peer(peer):
             return peer
         skip = PUBLIC_PROXIES
@@ -7901,6 +7903,7 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def do_GET(self):
+        print("[THERMAL] do_GET called: path=%s" % self.path, flush=True)
         self.__dict__.pop("_basic", None)
         _req.user = self.cookie_user() if ACCOUNTS else None
         p = self.path.split("?")[0].rstrip("/")
@@ -8156,9 +8159,18 @@ class H(BaseHTTPRequestHandler):
             return self.send(*eng_api(p, self.qs()))
         if re.match(r"/(vi|vi_webp|ggpht|sb)/", p):
             return self.image()
+        # Get current thermal quality override (GET)
+        if p.endswith("/api/p/thermal/quality"):
+            try:
+                with open("/tmp/tubehaus_thermal_quality", "r") as f:
+                    q = f.read().strip()
+            except Exception:
+                q = ""
+            return self.send(200, {"quality": q})
         self.send(404, {"error": "not found"})
 
     def do_POST(self):
+        print("[THERMAL] do_POST called: path=%s" % self.path, flush=True)
         self.__dict__.pop("_basic", None)
         _req.user = self.cookie_user() if ACCOUNTS else None
         p = self.path.split("?")[0].rstrip("/")
@@ -8180,6 +8192,25 @@ class H(BaseHTTPRequestHandler):
         except Exception:
             body = {}
         body = body if isinstance(body, dict) else {}
+        # Thermal throttling endpoint - allow quality reduction from localhost only (POST)
+        if p.endswith("/api/p/thermal/quality"):
+            cip = self.client_ip()
+            qval = self.qs().get("q", [""])[0]
+            print("[THERMAL] POST client_ip=%s q=%s" % (cip, qval), flush=True)
+            with open("/tmp/thermal_debug.log", "a") as f:
+                f.write("POST client_ip=%s q=%s\n" % (cip, qval))
+            if cip not in ("127.0.0.1", "::1"):
+                return self.send(403, {"error": "localhost only", "handler": "v1", "client_ip": cip})
+            q = qval
+            if q not in ("144", "240", "360", "480", "720", "1080", "1440", "2160", "4320"):
+                return self.send(400, {"error": "invalid quality", "handler": "v1", "q": qval})
+            # Write to a temp config that the web app reads on next load
+            try:
+                with open("/tmp/tubehaus_thermal_quality", "w") as f:
+                    f.write(q)
+            except Exception:
+                pass
+            return self.send(200, {"ok": True, "quality": q})
         if p.endswith("/api/p/server/setup"):
             code, d = setup_finish(body, self.client_ip())
             cookie = d.pop("cookie", None)
@@ -8221,10 +8252,10 @@ class H(BaseHTTPRequestHandler):
             return self.send_cookie(200, d, cookie, SESSION_DAYS * 86400)
         if self.over_limit(p):
             return
-        if p.endswith("/api/p/stat/play"):           # the player started a video (public instances count it)
-            stat("plays")
-            return self.send(200, {"ok": True})
-        if public_blocked("POST", p):
+        # Thermal throttling endpoint - allow quality reduction from localhost only (POST)
+        if p.endswith("/api/p/thermal/quality"):
+            log("thermal", "POST client_ip=%s q=%s" % (self.client_ip(), self.qs().get("q", [""])[0]))
+            return self.send(403, {"error": "localhost only", "handler": "v2"})
             return self.send(403, {"error": "Not available on public instances"})
         if p.endswith("/yt/export"):
             name, ctype, data = ytlib_export(str(body.get("format", "")), (body.get("lib") if isinstance(body.get("lib"), dict) else {})

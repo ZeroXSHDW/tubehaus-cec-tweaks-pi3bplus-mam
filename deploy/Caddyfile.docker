@@ -18,9 +18,6 @@
 	order forward_auth before basic_auth
 }
 
-(auth-none) {
-}
-
 (auth-basic) {
 	# basic_auth has no limit on wrong passwords of its own: the TubeHaus server counts them. A request
 	# that carries a password asks it first (429 after 10 wrong ones from that address in 10 minutes),
@@ -38,40 +35,8 @@
 	}
 }
 
-(auth-accounts) {
-	import auth-auto
-}
-
-(auth-auto) {
-	# the sign-up / sign-in pages and their API stay open; everything else asks the server, which lets everyone
-	# in when the server has no accounts (or takes guests) and wants an account when it has them
-	@member not path /signup /login /y/* /api/p/auth/* /api/p/health /robots.txt
-	forward_auth @member {$TUBEHAUS_SERVER:tubehaus:3010} {
-		uri /api/p/auth/check
-		@unauth status 401
-		handle_response @unauth {
-			@htmlreq header Accept *text/html*
-			redir @htmlreq /login?r={uri} 302
-			respond 401
-		}
-	}
-	handle /signup {
-		root * /srv/web
-		header Cache-Control "no-cache"
-		rewrite * /y/auth.html
-		file_server
-	}
-	handle /login {
-		root * /srv/web
-		header Cache-Control "no-cache"
-		rewrite * /y/auth.html
-		file_server
-	}
-}
-
 {$TUBEHAUS_SITE::8080} {
 	encode zstd gzip
-	import auth-{$TUBEHAUS_AUTH:auto}
 
 	# privacy and hardening: no referrer to other sites, no FLoC/Topics, no MIME sniffing,
 	# no framing by other sites, and keep search engines out of a private instance

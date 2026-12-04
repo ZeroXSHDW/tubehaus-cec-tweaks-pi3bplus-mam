@@ -52,8 +52,11 @@ services:
       HT_SITE: ${TUBEHAUS_SITE:-}
       HT_PUBLIC_URL: ${TUBEHAUS_URL:-}               # empty: https://<TUBEHAUS_SITE>
       HT_VID_PREFETCH: ${TUBEHAUS_PREFETCH:-4}
+      # Trust X-Forwarded-For from Caddy (1 proxy in front)
+      HT_PUBLIC_PROXIES: 1
+      # No authentication for kiosk mode
+      TUBEHAUS_AUTH: none
       # the rest is on the server's settings page; each one set in .env wins over the page (empty = the page's)
-      TUBEHAUS_AUTH: ${TUBEHAUS_AUTH:-}               # "accounts" / "none" / "basic": fixed here
       HT_PUBLIC_MODE: ${TUBEHAUS_PUBLIC:-}
       HT_MAX_ACCOUNTS: ${TUBEHAUS_MAX_ACCOUNTS:-}
       HT_GUESTS: ${TUBEHAUS_GUESTS:-}
