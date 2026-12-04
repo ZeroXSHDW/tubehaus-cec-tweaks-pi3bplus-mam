@@ -14,21 +14,59 @@ log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "$LOG_FILE"
 }
 
+# Cached ALSA PCM card - detected once, re-detected only when audio breaks.
+# Prevents card flapping (0 <-> 1) on every setup_audio() call.
+CACHED_ALSA_CARD=""
+
 # Function to find the default ALSA PCM card (dynamic, not hardcoded)
 # Prefers cards in RUNNING state (active playback), falls back to any card,
-# then to card 1 (vc4hdmi0 on Pi 4).
+# then to card 1 (vc4hdmi0 on Pi 4). Checks all PCM playback subdevices.
 find_default_pcm_card() {
     local card state best=""
+    # If we already have a cached card and its PCM is still usable, reuse it.
+    if [ -n "$CACHED_ALSA_CARD" ]; then
+        local cached_status="/proc/asound/card${CACHED_ALSA_CARD}/pcm0p/sub0/status"
+        if [ -f "$cached_status" ]; then
+            state=$(grep -o "^state: [A-Z]*" "$cached_status" 2>/dev/null)
+            if [ "$state" = "state: RUNNING" ] || [ -n "$state" ]; then
+                echo "$cached_status"
+                return 0
+            fi
+        fi
+    fi
     for card in /proc/asound/card*/pcm0p/sub0/status; do
         [ -f "$card" ] || continue
         state=$(grep -o "^state: [A-Z]*" "$card" 2>/dev/null)
         if [ "$state" = "state: RUNNING" ]; then
+            CACHED_ALSA_CARD="${card#/proc/asound/card}"
+            CACHED_ALSA_CARD="${CACHED_ALSA_CARD%%/*}"
             echo "$card"
             return 0
         fi
         if [ -z "$best" ]; then best="$card"; fi
     done
-    [ -n "$best" ] && echo "$best" || echo "/proc/asound/card1/pcm0p/sub0/status"
+    # Also check other PCM playback subdevices (pcm1p, etc.)
+    for card in /proc/asound/card*/pcm*[0-9]p/sub*/status; do
+        [ -f "$card" ] || continue
+        case "$card" in
+            */pcm0p/sub0/status) continue ;; # already checked
+        esac
+        state=$(grep -o "^state: [A-Z]*" "$card" 2>/dev/null)
+        if [ "$state" = "state: RUNNING" ]; then
+            local cnum="${card#/proc/asound/card}"
+            CACHED_ALSA_CARD="${cnum%%/*}"
+            echo "$card"
+            return 0
+        fi
+        if [ -z "$best" ]; then best="$card"; fi
+    done
+    if [ -n "$best" ]; then
+        local cnum="${best#/proc/asound/card}"
+        CACHED_ALSA_CARD="${cnum%%/*}"
+        echo "$best"
+        return 0
+    fi
+    echo "/proc/asound/card1/pcm0p/sub0/status"
 }
 
 # Function to setup HDMI audio
@@ -96,11 +134,15 @@ check_tubehaus() {
 }
 
 # Function to check if HDMI audio is playing (PCM state RUNNING)
+# Checks ALL PCM playback subdevices across ALL cards, not just pcm0p/sub0.
 check_audio_playing() {
-    local st pcm
-    pcm=$(find_default_pcm_card)
-    st=$(grep -o "^state: [A-Z]*" "$pcm" 2>/dev/null)
-    [ "$st" = "state: RUNNING" ]
+    local pcm st
+    for pcm in /proc/asound/card*/pcm*/sub*/status; do
+        [ -f "$pcm" ] || continue
+        st=$(grep -o "^state: [A-Z]*" "$pcm" 2>/dev/null)
+        [ "$st" = "state: RUNNING" ] && return 0
+    done
+    return 1
 }
 
 # Function to check CEC volume bridge

@@ -291,6 +291,13 @@
           }
           var nv = (typeof d.vol === 'number') ? Math.max(0, Math.min(1, d.vol / 100)) : kioskVol;
           var nm = !!d.mute;
+          // Don't let a freshly-restarted bridge (vol=0 from state file) mute
+          // a currently-playing video. Trust the video element's volume as
+          // source of truth; syncVolumeToCEC() will correct the bridge from yt.settings.
+          var v = findVideo();
+          if (nv === 0 && v && v.volume > 0 && !v.muted && !kioskMute) {
+            nv = kioskVol; // ignore bridge vol=0 when audio is playing
+          }
           if (nv !== kioskVol || nm !== kioskMute) {
             kioskVol = nv;
             kioskMute = nm;

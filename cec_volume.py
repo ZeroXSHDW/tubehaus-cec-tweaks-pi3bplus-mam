@@ -774,12 +774,17 @@ def listen():
                 return
             backoff = min(backoff * 2, 30)
             continue
-        backoff = 1.0
+        # Track how long cec-client stays alive; only reset backoff if it
+        # runs long enough to be considered healthy (>10s). A quick crash
+        # means CEC bus issues - back off more aggressively.
+        start = time.time()
+        line_count = 0
         for line in p.stdout:
             if stop.is_set():
                 break
             if "TRAFFIC" in line:
                 parse_traffic(line)
+                line_count += 1
         p.stdout.close()
         try:
             p.terminate()
@@ -791,10 +796,17 @@ def listen():
                 pass
         if stop.is_set():
             break
-        log("cec-client exited; reconnecting in %ds" % backoff)
-        if stop.wait(backoff):
-            return
-        backoff = min(backoff * 2, 30)
+        uptime = time.time() - start
+        if uptime > 10 and line_count > 0:
+            # cec-client was healthy: reset backoff
+            backoff = 1.0
+            log("cec-client exited cleanly after %.1fs (%d traffic lines); reconnecting in 1s" % (uptime, line_count))
+        else:
+            # cec-client crashed quickly or produced no traffic: back off
+            log("cec-client exited after %.1fs (%d traffic lines); reconnecting in %ds" % (uptime, line_count, backoff))
+            if stop.wait(backoff):
+                return
+            backoff = min(backoff * 2, 30)
 
 
 def doctor():
