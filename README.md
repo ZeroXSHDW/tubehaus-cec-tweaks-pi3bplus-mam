@@ -1,37 +1,27 @@
-> [!CAUTION]
-> # ⚠️ Beware of fake TubeHaus downloads
-> ## The only official TubeHaus is **[github.com/biolend83/tubehaus](https://github.com/biolend83/tubehaus)**
-> Copies such as **`github.com/tubehaus/tubehaus`** are **not mine**. They copy this page but swap the downloads for their own **`TubeHaus-x64.7z`** and **`TubeHaus-Linux-x64.run`**, which may be malware.
->
-> - TubeHaus has **never** shipped a `.7z` or `.run` file. Download only from **[this repository's Releases](https://github.com/biolend83/tubehaus/releases)** (or the stores listed below).
-> - **If you ran one of those files:** delete it, run a full malware scan, and change the passwords you used on that computer.
-> - Seen another copy? Please tell us on [Discord](https://discord.gg/GX88xUZMgm) or in an issue.
+> [!NOTE]
+> # 🍺 TubeHaus Pi 4 Kiosk Fork (NOT the original TubeHaus)
+> This is **ZeroXSHDW's fork** of TubeHaus with **Pi 4 kiosk tweaks** — HDMI-CEC remote control, autoplay, watchdog, and thermal throttling.
+> 
+> **The original TubeHaus is at:** https://github.com/biolend83/tubehaus
+> **This repo is NOT biolend83/tubehaus** — it's a fork with kiosk-specific modifications layered on top.
+> 
+> If you want the original, unmodified TubeHaus, go to biolend83/tubehaus. If you want a Raspberry Pi 4 TV kiosk with CEC remote volume/navigation, you're in the right place.
 
 <div align="center">
 
 <img src="docs/icon.svg" width="96" height="96" alt="">
 
-# TubeHaus
+# TubeHaus Pi 4 Kiosk
 
-### YouTube as you know it, without Google looking over your shoulder.
+### YouTube on your Pi 4 TV, controlled by your TV remote (HDMI-CEC)
 
-On the TV, the phone, the PC and the iPad. Run it on your own server, or just install the app.
+A fork of TubeHaus with kiosk tweaks for Raspberry Pi 4 + TV setups.
 
-[![Release](https://img.shields.io/github/v/release/biolend83/tubehaus)](https://github.com/biolend83/tubehaus/releases)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
-[![Check](https://github.com/biolend83/tubehaus/actions/workflows/check.yml/badge.svg)](https://github.com/biolend83/tubehaus/actions/workflows/check.yml)
-![Docker: amd64 | arm64](https://img.shields.io/badge/docker-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white)
-[![Featured in selfh.st Weekly](https://img.shields.io/badge/featured%20in-selfh.st%20weekly-2ea44f)](https://selfh.st/weekly/2026-10-23/)
-[![Discord](https://img.shields.io/badge/discord-join%20the%20chat-5865F2?logo=discord&logoColor=white)](https://discord.gg/GX88xUZMgm)
+![Docker: arm64](https://img.shields.io/badge/docker-arm64-2496ED?logo=docker&logoColor=white)
+![Pi 4](https://img.shields.io/badge/pi-4-009244?logo=raspberry-pi&logoColor=white)
 
-**[⬇ Get the app](#get-the-app)** &nbsp;·&nbsp; **[🖥️ Run the server](#quick-start-docker)** &nbsp;·&nbsp; **[📖 How it works](#how-it-works)** &nbsp;·&nbsp; **[❓ FAQ](#faq)** &nbsp;·&nbsp; **[💬 Discord](https://discord.gg/GX88xUZMgm)** &nbsp;·&nbsp; **English** · [한국어](README.ko.md)
-
-<img src="docs/devices.jpg" alt="TubeHaus on Android TV, iPad and an Android phone" width="860">
-
-<a href="https://www.producthunt.com/products/tubehaus?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-tubehaus" target="_blank" rel="noopener noreferrer"><img alt="TubeHaus - Open-source YouTube client for TV, phone, desktop and iPad | Product Hunt" width="200" height="43" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1300085&amp;theme=light&amp;t=1793523425652"></a>
-<a href="https://fazier.com" target="_blank"><img src="https://fazier.com/api/v1//public/badges/launch_badges.svg?badge_type=launched" width="110" alt="Fazier badge"></a>
-
-<sub>Independent open-source software, not affiliated with YouTube or Google. Please read the [disclaimer](#disclaimer).</sub>
+**[📦 Install on Pi 4](#install-on-pi-4-one-command)** &nbsp;·&nbsp; **[🔧 Tweaks](#tweaks)** &nbsp;·&nbsp; **[📺 Live demo](https://github.com/ZeroXSHDW/tubehaus-cec-tweaks#demo-video)**
 
 </div>
 
@@ -86,15 +76,10 @@ There are two ways to run it. Same name, same look; they differ in *where* the w
 
 ### Get the app
 
-| Platform | Download | Notes |
-|---|---|---|
-| 🤖 **Android & TV** | [APK](https://github.com/biolend83/tubehaus/releases/download/app-v2.5.0/TubeHaus-2.5.0.apk) | Android 8+. On Android TV, Downloader code **3155410**. Updates with [Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%20%22io.github.biolend83.tubehaus%22%2C%20%22url%22%3A%20%22https%3A%2F%2Fgithub.com%2Fbiolend83%2Ftubehaus%22%2C%20%22author%22%3A%20%22biolend83%22%2C%20%22name%22%3A%20%22TubeHaus%22%2C%20%22additionalSettings%22%3A%20%22%7B%5C%22filterReleaseTitlesByRegEx%5C%22%3A%20%5C%22%5ETubeHaus%20%5C%22%2C%20%5C%22fallbackToOlderReleases%5C%22%3A%20true%2C%20%5C%22includePrereleases%5C%22%3A%20false%2C%20%5C%22apkFilterRegEx%5C%22%3A%20%5C%22TubeHaus-%5C%5C%5C%5Cd%5C%22%7D%22%7D) |
-| 🪟 **Windows** | [MSI](https://github.com/biolend83/tubehaus/releases/download/app-v2.5.0/TubeHaus-2.5.0.msi) | Or `scoop bucket add tubehaus https://github.com/biolend83/tubehaus` then `scoop install tubehaus` |
-| 🍏 **macOS** | [Apple Silicon](https://github.com/biolend83/tubehaus/releases/download/app-v2.5.0/TubeHaus-2.5.0-mac-arm64.dmg) · [Intel](https://github.com/biolend83/tubehaus/releases/download/app-v2.5.0/TubeHaus-2.5.0-mac-x64.dmg) | Or `brew tap biolend83/tubehaus https://github.com/biolend83/tubehaus && brew trust biolend83/tubehaus && brew install --cask tubehaus` (mpv is inside the app) |
-| 🐧 **Linux** | [.deb](https://github.com/biolend83/tubehaus/releases/download/app-v2.5.0/TubeHaus-2.5.0-linux-amd64.deb) · [.rpm](https://github.com/biolend83/tubehaus/releases/download/app-v2.5.0/TubeHaus-2.5.0-linux-x86_64.rpm) | ARM64 and tar.gz in [all files](https://github.com/biolend83/tubehaus/releases/latest); Arch: [`packaging/aur`](packaging/aur) |
-| 📱 **iPad / iPhone** | [.ipa](https://github.com/biolend83/tubehaus/releases/download/app-v2.5.0/TubeHaus-2.5.0-ipad.ipa) (beta) | iOS 16+, installed with [Sideloadly](https://sideloadly.io/) and your Apple ID (re-signed every 7 days with a free one). Apple's player up to 4K, background play, picture-in-picture, offline downloads. Rather not sideload? Use the server in Safari |
+This fork does **not** build or ship mobile/desktop apps. For the official TubeHaus apps (Android, Windows, macOS, Linux, iOS), go to the original: **[biolend83/tubehaus](https://github.com/biolend83/tubehaus/releases)**.
 
-All files, Windows portable and ARM builds: **[latest release](https://github.com/biolend83/tubehaus/releases/latest)**. Install notes and source per platform: [`android-app`](https://github.com/biolend83/tubehaus/tree/android-app) · [`windows-app`](https://github.com/biolend83/tubehaus/tree/windows-app) · [`mac-app`](https://github.com/biolend83/tubehaus/tree/mac-app) · [`linux-app`](https://github.com/biolend83/tubehaus/tree/linux-app) · [`ios-app`](https://github.com/biolend83/tubehaus/tree/ios-app). The rest of this README is about the server.
+This repo is **server-only** — it runs TubeHaus on your Pi 4 and serves it to any browser on your TV, phone, tablet, or PC.
+
 ## Fast, with its own YouTube engine
 
 Since 1.6 the server no longer sits on Invidious. It talks to YouTube itself, so the stack is **three containers lighter** (no Invidious, no companion, no PostgreSQL). It's also quick: a video starts on the streams alone and the title, description and related videos fill in a moment later, answers are kept and refreshed in the background, the stream connections to YouTube stay open, and a video's comments are fetched as it opens.
@@ -235,7 +220,7 @@ FreeTube and NewPipe are great, mature projects, and TubeHaus owes a lot to them
 | **An address** | a domain or a free wildcard name such as sslip.io for HTTPS, or plain HTTP on a LAN |
 
 ```sh
-git clone https://github.com/biolend83/tubehaus && cd tubehaus
+git clone https://github.com/ZeroXSHDW/tubehaus && cd tubehaus
 cp .env.example .env        # set your domain
 docker compose pull         # prebuilt images, amd64 and arm64
 docker compose up -d
@@ -285,7 +270,7 @@ The same three containers are also described for [Flisk](https://flisk.sh) and r
 
 ```sh
 npm install -g @flisk-sh/flisk   # Flisk 1.4.26 or later
-git clone https://github.com/biolend83/tubehaus && cd tubehaus
+git clone https://github.com/ZeroXSHDW/tubehaus && cd tubehaus
 cp .env.example .env
 flisk up                          # flisk status / flisk logs --service tubehaus / flisk down
 ```
@@ -375,7 +360,7 @@ curl -x http://127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace   # warp
 **2. The TubeHaus server.**
 
 ```sh
-git clone https://github.com/biolend83/tubehaus /opt/tubehaus
+git clone https://github.com/ZeroXSHDW/tubehaus /opt/tubehaus
 cd /opt/tubehaus && cp .env.example .env    # edit it
 sudo cp deploy/tubehaus.service /etc/systemd/system/ && sudo systemctl enable --now tubehaus
 ```
@@ -647,7 +632,7 @@ Pick one of the two for a server, not both: they use the same ports and differen
 You need Docker and Flisk 1.4.26 or later (`npm install -g @flisk-sh/flisk`; `flisk doctor` checks the rest).
 
 ```sh
-git clone https://github.com/biolend83/tubehaus && cd tubehaus
+git clone https://github.com/ZeroXSHDW/tubehaus && cd tubehaus
 cp .env.example .env        # set your domain, as for docker compose
 flisk up
 ```
