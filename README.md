@@ -1,8 +1,20 @@
-# TubeHaus Pi 4 Kiosk Tweaks
+# TubeHaus Pi 4 Kiosk — Personal Preferences (PRIVATE)
 
-Complete patchset for running TubeHaus on a **Raspberry Pi 4 kiosk** with **Toshiba TV remote (HDMI-CEC) volume control**.
+This repo stores your **personal kiosk preferences** — channel list, theme, quality settings, CEC device name, etc. It is **not** the installable tweak set.
 
-This repo contains **all modifications** from upstream TubeHaus (biolend83/tubehaus@75e29e2) needed for reliable kiosk operation.
+The installable tweaks live in the public repo: **https://github.com/ZeroXSHDW/tubehaus**
+
+## Personal Preferences
+
+Edit `user-config/preferences.env` for your setup:
+
+| Setting | Description | Default |
+|---------|-------------|---------|
+| `CHANNEL_IDS` | YouTube channel IDs to autoplay, comma-separated | `UCtqJjb-miZrlCYrQq4iXfgQ` |
+| `KIOSK_THEME` | Dashboard theme: `dark` \| `glass` \| `minimal` | `glass` |
+| `MAX_HEIGHT` | Max video height (720 for Pi 4 hardware decode) | `720` |
+| `CEC_AUTO_STANDBY_MIN` | Auto TV standby after N min idle (0 = disabled) | `30` |
+| `CEC_NAME` | CEC device name advertised to TV | `TubeHaus` |
 
 ## Demo Video
 
@@ -13,7 +25,7 @@ This repo contains **all modifications** from upstream TubeHaus (biolend83/tubeh
 ## Upstream Reference
 
 - **Original TubeHaus:** https://github.com/biolend83/tubehaus
-- **Fork with tweaks applied:** https://github.com/ZeroXSHDW/tubehaus
+- **Installable tweaks (public):** https://github.com/ZeroXSHDW/tubehaus
 - **Base commit:** `75e29e2` (Retry resume bars for cards whose position batch failed #221)
 
 ---
