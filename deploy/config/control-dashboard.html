@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TubeHaus Kiosk Control</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, -apple-system, sans-serif; background: #0a0a0a; color: #eee; padding: 20px; }
+  h1 { margin-bottom: 20px; font-size: 1.5rem; }
+  .card { background: #1a1a1a; border: 1px solid #333; border-radius: 10px; padding: 20px; margin-bottom: 20px; }
+  .card h2 { font-size: 1rem; margin-bottom: 12px; color: #aaa; text-transform: uppercase; letter-spacing: 0.5px; }
+  .status-row { display: flex; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+  .status-item { background: #222; border: 1px solid #444; border-radius: 6px; padding: 8px 12px; min-width: 100px; text-align: center; }
+  .status-item .label { font-size: 0.75rem; color: #888; }
+  .status-item .value { font-size: 1.1rem; font-weight: 700; margin-top: 2px; }
+  .value.ok { color: #4ade80; }
+  .value.bad { color: #f87171; }
+  .value.warn { color: #fbbf24; }
+  .btn-group { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+  button { background: #333; border: 1px solid #555; color: #eee; padding: 12px 16px; border-radius: 6px; font-size: 0.95rem; cursor: pointer; transition: all 0.15s; }
+  button:hover { background: #444; border-color: #777; }
+  button:active { background: #222; }
+  button.primary { background: #2563eb; border-color: #3b82f6; }
+  button.primary:hover { background: #3b82f6; }
+  button.danger { background: #dc2626; border-color: #ef4444; }
+  button.danger:hover { background: #ef4444; }
+  button.small { padding: 8px 12px; font-size: 0.85rem; }
+  .vol-group { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+  input[type=range] { flex: 1; accent-color: #2563eb; }
+  .hint { font-size: 0.8rem; color: #666; margin-top: 6px; }
+  .refresh { font-size: 0.75rem; color: #666; margin-top: 4px; }
+</style>
+</head>
+<body>
+
+<h1>TubeHaus Kiosk Control</h1>
+
+<div class="card">
+  <h2>Status</h2>
+  <div class="status-row">
+    <div class="status-item">
+      <div class="label">Bridge</div>
+      <div class="value ok" id="bridgeStatus">checking...</div>
+    </div>
+    <div class="status-item">
+      <div class="label">Volume</div>
+      <div class="value" id="volValue">--</div>
+    </div>
+    <div class="status-item">
+      <div class="label">Mute</div>
+      <div class="value" id="muteValue">--</div>
+    </div>
+    <div class="status-item">
+      <div class="label">Power</div>
+      <div class="value" id="powerValue">--</div>
+    </div>
+    <div class="status-item">
+      <div class="label">Pending Track</div>
+      <div class="value" id="trackValue">--</div>
+    </div>
+  </div>
+  <div class="refresh" id="refreshTime">--</div>
+</div>
+
+<div class="card">
+  <h2>Volume</h2>
+  <div class="vol-group">
+    <input type="range" id="volSlider" min="0" max="100" step="1">
+    <span id="volSliderVal">--</span>
+  </div>
+  <div class="btn-group">
+    <button class="small" onclick="setMute(true)">Mute</button>
+    <button class="small" onclick="setMute(false)">Unmute</button>
+    <button class="small" onclick="setVol(0)">0%</button>
+    <button class="small" onclick="setVol(50)">50%</button>
+    <button class="small" onclick="setVol(100)">100%</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Playback</h2>
+  <div class="btn-group">
+    <button class="primary" onclick="trackNext()">Next Video</button>
+    <button class="primary" onclick="trackPrev()">Previous Video</button>
+    <button onclick="playPause()">Play / Pause</button>
+    <button class="danger" onclick="powerOff()">TV Power Off</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Channel Shortcuts (TV remote 1-9, 0)</h2>
+  <p class="hint">Press number keys on the TV remote to jump to a channel in the playlist. 0 cycles to the next channel.</p>
+</div>
+
+<script>
+  var BASE = 'http://localhost:8765';
+  var volSlider = document.getElementById('volSlider');
+  var volSliderVal = document.getElementById('volSliderVal');
+  var ignoringSlider = false;
+
+  function fmt(v) { return v; }
+
+  function updateStatus(d) {
+    document.getElementById('bridgeStatus').textContent = d.ok ? 'online' : 'offline';
+    document.getElementById('bridgeStatus').className = 'value ' + (d.ok ? 'ok' : 'bad');
+    document.getElementById('volValue').textContent = (typeof d.vol === 'number') ? d.vol + '%' : '--';
+    document.getElementById('muteValue').textContent = d.mute ? 'yes' : 'no';
+    document.getElementById('muteValue').className = 'value ' + (d.mute ? 'warn' : 'ok');
+    document.getElementById('powerValue').textContent = d.power_on ? 'on' : 'off';
+    document.getElementById('powerValue').className = 'value ' + (d.power_on ? 'ok' : 'bad');
+    document.getElementById('trackValue').textContent = d.track || '—';
+    document.getElementById('refreshTime').textContent = 'Updated ' + new Date().toLocaleTimeString();
+    if (!ignoringSlider && typeof d.vol === 'number') {
+      volSlider.value = d.vol;
+      volSliderVal.textContent = d.vol + '%';
+    }
+  }
+
+  function fetchStatus() {
+    fetch(BASE + '/volume', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(updateStatus)
+      .catch(function () {
+        document.getElementById('bridgeStatus').textContent = 'offline';
+        document.getElementById('bridgeStatus').className = 'value bad';
+      });
+  }
+
+  function api(method, path, body) {
+    var opts = { method: method, cache: 'no-store' };
+    if (body) { opts.headers = { 'Content-Type': 'application/json' }; opts.body = JSON.stringify(body); }
+    return fetch(BASE + path, opts);
+  }
+
+  function setVol(v) {
+    ignoringSlider = true;
+    api('POST', '/volume/set', { vol: v, mute: false })
+      .then(function () { return fetch(BASE + '/volume', { cache: 'no-store' }); })
+      .then(function (r) { return r.json(); })
+      .then(updateStatus)
+      .finally(function () { ignoringSlider = false; });
+  }
+
+  function setMute(m) {
+    api('POST', '/volume/set', { mute: m })
+      .then(function () { return fetch(BASE + '/volume', { cache: 'no-store' }); })
+      .then(function (r) { return r.json(); })
+      .then(updateStatus);
+  }
+
+  function trackNext() { api('POST', '/track/next').then(fetchStatus); }
+  function trackPrev() { api('POST', '/track/prev').then(fetchStatus); }
+  function playPause() { /* no dedicated endpoint yet; volume poll handles play_pause from CEC only */ alert('Play/Pause via CEC remote only (mapped to 0x44)'); }
+  function powerOff() { if (confirm('Send CEC standby to TV?')) { api('POST', '/power/off').then(fetchStatus); } }
+
+  volSlider.addEventListener('input', function () {
+    volSliderVal.textContent = this.value + '%';
+  });
+  volSlider.addEventListener('change', function () {
+    setVol(+this.value);
+  });
+
+  fetchStatus();
+  setInterval(fetchStatus, 3000);
+</script>
+
+</body>
+</html>

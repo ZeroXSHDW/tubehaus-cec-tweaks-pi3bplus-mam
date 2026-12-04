@@ -3,7 +3,7 @@
 // walks the channel's full catalogue by view count and plays the most popular
 // videos first. It never uses the player's "Next" button and disables the
 // player's own autoplay. Playback position and channel index persist across
-// reloads via sessionStorage so the kiosk resumes the sequence.
+// reloads via localStorage so the kiosk resumes the sequence after reboot.
 // TV remote volume keys (HDMI-CEC) are read from cec_volume.py on :8765 and
 // applied to the <video> element and persisted to yt.settings.
 (function () {
@@ -13,13 +13,18 @@
   var CHANNEL_IDS = [
     'UCtqJjb-miZrlCYrQq4iXfgQ', // @DJICEKTV (default / private channel)
   ];
-  var START_CHANNEL = 0; // index into CHANNEL_IDS to begin with
-  var MAX_AGE = 1 * 60 * 60 * 1000; // refresh full catalogue every 1 h
+  var START_CHANNEL = 0;              // index into CHANNEL_IDS to begin with
+  var MAX_AGE = 1 * 60 * 60 * 1000;   // refresh full catalogue every 1 h
+  var CHANNEL_ROTATE_VIDEOS = 10;     // auto-switch channel after N videos (0 = disabled)
+  var CHANNEL_ROTATE_MINUTES = 0;     // auto-switch channel after T minutes (0 = disabled)
+  var HISTORY_SIZE = 50;              // recent videos to avoid repeating
 
   var queue = [];      // current channel's queue [{id, views}] sorted by views desc
   var qi = 0;          // current index into current channel's queue
   var idSet = {};      // membership test: only this channel's ids
   var channelIdx = START_CHANNEL;
+  var videosOnChannel = 0;   // videos played on current channel this rotation
+  var channelSince = Date.now(); // when current channel started
   var lastEnded = false;
   var lastAdvance = 0;
   var lastSkip = 0;
@@ -30,6 +35,7 @@
   var stallNudged = false;
   var kioskVol = 0.8;
   var kioskMute = false;
+  var history = [];          // recently played video ids
 
   function channelId() { return CHANNEL_IDS[channelIdx] || CHANNEL_IDS[0]; }
   function channelPath() { return '/channel/' + channelId(); }
@@ -40,6 +46,7 @@
   function qtsKey() { return 'th_queue_ts:' + channelId(); }
   function qchKey() { return 'th_queue_ch:' + channelId(); }
   function cidxKey() { return 'th_channel_idx'; }
+  function histKey() { return 'th_history:' + channelId(); }
 
   function curVideoId() {
     try {
@@ -65,23 +72,30 @@
 
   function save() {
     try {
-      sessionStorage.setItem(qKey(), JSON.stringify(queue));
-      sessionStorage.setItem(qiKey(), String(qi));
-      sessionStorage.setItem(qtsKey(), String(Date.now()));
-      sessionStorage.setItem(qchKey(), channelId());
-      sessionStorage.setItem(cidxKey(), String(channelIdx));
+      localStorage.setItem(qKey(), JSON.stringify(queue));
+      localStorage.setItem(qiKey(), String(qi));
+      localStorage.setItem(qtsKey(), String(Date.now()));
+      localStorage.setItem(qchKey(), channelId());
+      localStorage.setItem(cidxKey(), String(channelIdx));
+      localStorage.setItem(histKey(), JSON.stringify(history));
+      localStorage.setItem('th_voc', String(videosOnChannel));
+      localStorage.setItem('th_cs', String(channelSince));
     } catch (e) {}
   }
 
   function loadStored() {
     try {
-      var ch = sessionStorage.getItem(qchKey());
+      var ch = localStorage.getItem(qchKey());
       if (ch && ch !== channelId()) return false;
-      var ts = parseInt(sessionStorage.getItem(qtsKey()) || '0', 10);
-      var q = JSON.parse(sessionStorage.getItem(qKey()) || '[]');
-      var i = parseInt(sessionStorage.getItem(qiKey()) || '0', 10);
-      var ci = parseInt(sessionStorage.getItem(cidxKey()) || String(START_CHANNEL), 10);
+      var ts = parseInt(localStorage.getItem(qtsKey()) || '0', 10);
+      var q = JSON.parse(localStorage.getItem(qKey()) || '[]');
+      var i = parseInt(localStorage.getItem(qiKey()) || '0', 10);
+      var ci = parseInt(localStorage.getItem(cidxKey()) || String(START_CHANNEL), 10);
       if (ci >= 0 && ci < CHANNEL_IDS.length) channelIdx = ci;
+      videosOnChannel = parseInt(localStorage.getItem('th_voc') || '0', 10) || 0;
+      channelSince = parseInt(localStorage.getItem('th_cs') || String(Date.now()), 10) || Date.now();
+      history = JSON.parse(localStorage.getItem(histKey()) || '[]');
+      if (!Array.isArray(history)) history = [];
       if (q && q.length && isFinite(i)) {
         queue = q; qi = ((i % q.length) + q.length) % q.length;
         rebuildSet();
@@ -96,10 +110,27 @@
     for (var i = 0; i < queue.length; i++) idSet[queue[i].id] = true;
   }
 
+  function addHistory(id) {
+    if (!id) return;
+    history = history.filter(function (x) { return x !== id; });
+    history.unshift(id);
+    if (history.length > HISTORY_SIZE) history = history.slice(0, HISTORY_SIZE);
+    save();
+  }
+  function inHistory(id) { return history.indexOf(id) >= 0; }
+
   function advanceChannel() {
     channelIdx = (channelIdx + 1) % CHANNEL_IDS.length;
     qi = 0;
+    videosOnChannel = 0;
+    channelSince = Date.now();
     save();
+  }
+
+  function shouldRotateChannel() {
+    if (CHANNEL_ROTATE_VIDEOS > 0 && videosOnChannel >= CHANNEL_ROTATE_VIDEOS) return true;
+    if (CHANNEL_ROTATE_MINUTES > 0 && Date.now() - channelSince > CHANNEL_ROTATE_MINUTES * 60000) return true;
+    return false;
   }
 
   function fetchQueue(cb) {
@@ -140,8 +171,6 @@
   }
 
   function nav(href) {
-    // location.replace is the most reliable way to navigate in Chromium --app= mode.
-    // a.click() on a dynamically created anchor often does not trigger the SPA router.
     location.replace(href);
   }
 
@@ -185,27 +214,29 @@
   }
 
   var osdEl = null, osdTimer = null;
-  function showOSD() {
+  function showOSD(text, sub) {
     try {
       if (!osdEl || !osdEl.isConnected) {
         osdEl = document.createElement('div');
         osdEl.id = 'th-osd';
         osdEl.style.cssText = 'position:fixed;top:24px;left:50%;transform:translateX(-50%);' +
-          'z-index:2147483647;background:rgba(0,0,0,.72);color:#fff;padding:10px 18px;border-radius:10px;' +
-          'font:600 20px system-ui,sans-serif;display:flex;align-items:center;gap:12px;pointer-events:none;' +
-          'opacity:0;transition:opacity .2s';
+          'z-index:2147483647;background:rgba(0,0,0,.78);color:#fff;padding:12px 20px;border-radius:10px;' +
+          'font:600 18px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;' +
+          'pointer-events:none;opacity:0;transition:opacity .2s';
         (document.body || document.documentElement).appendChild(osdEl);
       }
       var pct = kioskMute ? 0 : Math.round(kioskVol * 100);
       var label = kioskMute ? 'Muted' : 'Volume ' + pct + '%';
-      osdEl.innerHTML = '<span>' + label + '</span>' +
-        '<span style="display:inline-block;width:140px;height:8px;background:#555;border-radius:4px;overflow:hidden">' +
-        '<span style="display:block;height:100%;width:' + pct + '%;background:#fff"></span></span>';
+      osdEl.innerHTML = '<div style="font-weight:700">' + esc(text) + '</div>' +
+        (sub ? '<div style="font-size:14px;opacity:.85;margin-top:4px">' + esc(sub) + '</div>' : '') +
+        '<div style="margin-top:8px;display:inline-block;width:140px;height:8px;background:#555;border-radius:4px;overflow:hidden">' +
+        '<span style="display:block;height:100%;width:' + pct + '%;background:#fff"></span></div>';
       osdEl.style.opacity = '1';
       clearTimeout(osdTimer);
-      osdTimer = setTimeout(function () { if (osdEl) osdEl.style.opacity = '0'; }, 1200);
+      osdTimer = setTimeout(function () { if (osdEl) osdEl.style.opacity = '0'; }, 1800);
     } catch (e) {}
   }
+  function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
   function pollVolume() {
     try {
@@ -217,12 +248,13 @@
           if (nv !== kioskVol || nm !== kioskMute) {
             kioskVol = nv;
             kioskMute = nm;
-            showOSD();
+            showOSD(kioskMute ? 'Muted' : 'Volume', Math.round(kioskVol * 100) + '%');
             syncVolumeToSettings(nv, nm);
           }
           var tr = d.track;
           if (tr === "next") { advance(); }
           else if (tr === "prev") { goIndex(qi - 1); }
+          else if (tr === "play_pause") { togglePlayPause(); }
         })
         .catch(function () {});
     } catch (e) {}
@@ -295,6 +327,18 @@
     goIndex(qi + 1);
   }
 
+  function togglePlayPause() {
+    var v = findVideo();
+    if (!v) return;
+    if (v.paused) {
+      var p = v.play();
+      if (p && p.catch) p.catch(function () {});
+    } else {
+      v.pause();
+    }
+    showOSD(v.paused ? 'Paused' : 'Playing', '');
+  }
+
   function check() {
     injectFullscreenStyle();
     if (!queue.length) {
@@ -315,6 +359,13 @@
         watchNoVideoSince = 0;
         lastEnded = false;
         stallNudged = false;
+        videosOnChannel++;
+        channelSince = channelSince || Date.now();
+        addHistory(id);
+        var titleEl = document.querySelector('h1 yt-formatted-string, h1');
+        var title = titleEl ? titleEl.textContent || '' : '';
+        showOSD('Now playing', title || id);
+        if (shouldRotateChannel()) { goNextChannel(); return; }
       }
 
       var v = findVideo();
@@ -371,12 +422,38 @@
     goIndex(0);
   }
 
+  function handleKey(e) {
+    var k = e.key;
+    if (/^[1-9]$/.test(k) && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      var idx = +k - 1;
+      if (idx >= 0 && idx < CHANNEL_IDS.length && idx !== channelIdx) {
+        e.preventDefault();
+        channelIdx = idx;
+        qi = 0;
+        videosOnChannel = 0;
+        channelSince = Date.now();
+        save();
+        if (!queue.length) { fetchQueue(function () { setTimeout(check, 5000); }); return; }
+        goIndex(0);
+        return;
+      }
+    }
+    if (k === '0' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      advanceChannel();
+      if (!queue.length) { fetchQueue(function () { setTimeout(check, 5000); }); return; }
+      goIndex(0);
+      return;
+    }
+  }
+
   applySettings();
   injectFullscreenStyle();
   loadStored();
   setTimeout(check, 1500);
   setInterval(check, 1500);
   setInterval(pollVolume, 3000);
+  addEventListener('keydown', handleKey);
   function backgroundFetch() {
     if (!queue.length) fetchQueue();
     setInterval(function () { fetchQueue(); }, MAX_AGE);

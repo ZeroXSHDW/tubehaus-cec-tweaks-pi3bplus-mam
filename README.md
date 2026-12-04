@@ -18,7 +18,13 @@ This repo contains **all modifications** from upstream TubeHaus (biolend83/tubeh
 |------|-------|-------------|
 | **CEC Volume** | `tubehaus_ext/autoplay.js`, `web/y/player.js`, `cec_volume.py`, `deploy/tubehaus-cec-volume.service` | Sync TV remote volume to TubeHaus settings, persist across videos; CEC daemon + systemd service |
 | **Channel Playlist** | `tubehaus_ext/autoplay.js` | Autoplay across multiple channels (CHANNEL_IDS), cycling through each channel's catalogue |
-| **Universal Remotes** | `cec_volume.py` | Configurable CEC key map (CEC_KEY_MAP), next/prev track control, debug logging of unknown codes |
+| **Universal Remotes** | `cec_volume.py` | Configurable CEC key map (CEC_KEY_MAP), next/prev/play-pause/power control, debug logging of unknown codes |
+| **CEC API** | `cec_volume.py` | POST /volume/set, /track/next, /track/prev, /power/off; GET /volume, /health (with power_on) |
+| **Control Dashboard** | `deploy/config/control-dashboard.html`, `deploy/config/control-server.py` | Web UI for volume, mute, next/prev, power off; serves on :8766 |
+| **Persistence** | `tubehaus_ext/autoplay.js` | localStorage (survives reboots): queue position, channel index, playback history |
+| **Channel Rotation** | `tubehaus_ext/autoplay.js` | Auto-switch channel after N videos or T minutes (CHANNEL_ROTATE_VIDEOS / CHANNEL_ROTATE_MINUTES) |
+| **Number Shortcuts** | `tubehaus_ext/autoplay.js` | TV remote keys 1-9 jump to a channel; 0 cycles to next channel |
+| **Now Playing OSD** | `tubehaus_ext/autoplay.js` | Volume + now-playing title overlay on screen |
 | **Pi 4 Decode** | `server/tubehaus_server.py`, `docker-compose.yml` | H.264-only (avc1), AAC audio preference — hardware decode only |
 | **Network** | `server/tubehaus_server.py`, `docker-compose.yml` | IPv4-only DNS, public resolvers (1.1.1.1/8.8.8.8/9.9.9.9), DNS retry |
 | **Live Streams** | `server/tubehaus_server.py` | 6 workers, 90 seg buffer, aggressive backfill, faster polling |
@@ -47,7 +53,9 @@ tubehaus-cec-tweaks/
 │       ├── asoundrc               # ALSA default = HDMI (card 1)
 │       ├── kiosk_watchdog.sh      # Monitors X11, Chromium, audio, CEC, TubeHaus
 │       ├── tubehaus.env.example   # TubeHaus server environment (.env)
-│       └── tubehaus-docker-compose.example  # TubeHaus docker-compose.yml example
+│       ├── tubehaus-docker-compose.example  # TubeHaus docker-compose.yml example
+│       ├── control-dashboard.html # Web UI control dashboard
+│       └── control-server.py      # Serves dashboard on :8766
 ├── server/
 │   ├── sabr/
 │   │   └── sabr.mjs               # SABR token handling, retries, captions
@@ -266,6 +274,44 @@ First, run with `CEC_DEBUG=1` and press each remote button; the journal/log (`/h
 
 `track_next` / `track_prev` advance or go back one video in the channel playlist and are exposed via `http://127.0.0.1:8765/volume` (cleared after each read).
 
+`play_pause` (default CEC code 0x44) toggles play/pause on the current video.
+
+### CEC API endpoints
+The bridge also accepts POST requests for external control (e.g. from the control dashboard or another device on the LAN):
+- `GET  /volume`          → `{"vol": 60, "mute": false, "track": null, "power_on": true}`
+- `GET  /health`          → `{"ok": true, "vol": 60, "mute": false, "track": null, "power_on": true}`
+- `POST /volume/set`      → body `{"vol": 0-100, "mute": true|false}`
+- `POST /track/next`      → skip to next video (204)
+- `POST /track/prev`      → skip to previous video (204)
+- `POST /power/off`       → send CEC standby to the TV (204)
+
+### Control dashboard
+A simple web UI for volume, mute, next/prev, and TV power off:
+```bash
+# Option A: open deploy/config/control-dashboard.html directly in a browser
+# Option B: serve it on :8766
+python3 deploy/config/control-server.py
+# then open http://<pi-ip>:8766
+```
+
+### Channel rotation
+The extension can auto-switch to the next channel after a set number of videos or minutes. Edit `tubehaus_ext/autoplay.js`:
+```js
+var CHANNEL_ROTATE_VIDEOS = 10;   // switch channel after 10 videos (0 = disabled)
+var CHANNEL_ROTATE_MINUTES = 0;   // switch channel after T minutes (0 = disabled)
+```
+
+### Number-key channel shortcuts
+TV remote number keys jump to a channel in the playlist:
+- `1`–`9` → jump to that channel index (1-based)
+- `0` → cycle to the next channel
+
+### Now playing OSD
+Volume changes and new video starts show an on-screen display (top-center) with the volume level and current video title.
+
+### Persistence (survives reboots)
+Queue position, channel index, playback history, and volume/mute all persist in `localStorage`, so the kiosk resumes the same sequence after a reboot.
+
 ---
 
 ## Full Pi 4 device setup
@@ -303,11 +349,20 @@ sudo cp tubehaus-cec-tweaks/deploy/tubehaus-cec-volume.service /etc/systemd/syst
 sudo systemctl daemon-reload
 sudo systemctl enable --now tubehaus-cec-volume.service
 # verify
-curl http://localhost:8765/volume   # {"vol": 80, "mute": false, "track": null}
-curl http://localhost:8765/health   # {"ok": true, ...}
+curl http://localhost:8765/volume   # {"vol": 80, "mute": false, "track": null, "power_on": true}
+curl http://localhost:8765/health   # {"ok": true, "vol": 80, "mute": false, "power_on": true}
 ```
 
-### 5. Kiosk watchdog (`/home/user/kiosk_watchdog.sh`)
+### 5. Control dashboard (optional)
+```bash
+# Serve the dashboard on :8766 for remote control from any device on the LAN
+cp tubehaus-cec-tweaks/deploy/config/control-server.py /home/user/control-server.py
+cp tubehaus-cec-tweaks/deploy/config/control-dashboard.html /home/user/control-dashboard.html
+python3 /home/user/control-server.py
+# open http://<pi-ip>:8766
+```
+
+### 6. Kiosk watchdog (`/home/user/kiosk_watchdog.sh`)
 ```bash
 cp tubehaus-cec-tweaks/deploy/config/kiosk_watchdog.sh /home/user/kiosk_watchdog.sh
 chmod +x /home/user/kiosk_watchdog.sh
@@ -329,7 +384,7 @@ cp tubehaus-cec-tweaks/tubehaus_ext/manifest.json /home/user/tubehaus_ext/manife
 Chromium is launched with `--load-extension=/home/user/tubehaus_ext`.
 
 ### Result
-On boot the Pi: logs in to tty1 → starts X11/openbox → launches Chromium kiosk on the DJ ICEK channel → AutoPlay extension plays the most-viewed DJ ICEK videos, cycling channels → TV remote volume/next/prev keys controlled via `cec_volume.py:8765` → watchdog keeps everything alive.
+On boot the Pi: logs in to tty1 → starts X11/openbox → launches Chromium kiosk on the DJ ICEK channel → AutoPlay extension plays the most-viewed DJ ICEK videos, cycling channels → TV remote volume/next/prev/play-pause keys controlled via `cec_volume.py:8765` → on-screen volume/now-playing OSD → watchdog keeps everything alive → optional control dashboard on :8766 for remote management.
 
 ---
 
