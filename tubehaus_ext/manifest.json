@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "TubeHaus AutoPlay",
+  "version": "1.0.0",
+  "description": "Continuously auto-play videos on the TubeHaus kiosk channel",
+  "content_scripts": [
+    {
+      "matches": ["http://localhost/*"],
+      "js": ["autoplay.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}

@@ -16,7 +16,7 @@ This repo contains **all modifications** from upstream TubeHaus (biolend83/tubeh
 
 | Area | Files | Key Changes |
 |------|-------|-------------|
-| **CEC Volume** | `tubehaus_ext/autoplay.js`, `web/y/player.js` | Sync TV remote volume to TubeHaus settings, persist across videos |
+| **CEC Volume** | `tubehaus_ext/autoplay.js`, `web/y/player.js`, `cec_volume.py`, `deploy/tubehaus-cec-volume.service` | Sync TV remote volume to TubeHaus settings, persist across videos; CEC daemon + systemd service |
 | **Pi 4 Decode** | `server/tubehaus_server.py`, `docker-compose.yml` | H.264-only (avc1), AAC audio preference — hardware decode only |
 | **Network** | `server/tubehaus_server.py`, `docker-compose.yml` | IPv4-only DNS, public resolvers (1.1.1.1/8.8.8.8/9.9.9.9), DNS retry |
 | **Live Streams** | `server/tubehaus_server.py` | 6 workers, 90 seg buffer, aggressive backfill, faster polling |
@@ -33,13 +33,18 @@ This repo contains **all modifications** from upstream TubeHaus (biolend83/tubeh
 ```
 tubehaus-cec-tweaks/
 ├── README.md                      # This file
+├── cec_volume.py                  # CEC volume bridge (host service, :8765/volume)
+├── setup-hdmi-audio.sh            # HDMI audio setup (run on boot / manually)
 ├── docker-compose.yml             # Docker overrides (DNS, WARP, volume mount)
+├── deploy/
+│   └── tubehaus-cec-volume.service# systemd unit for the CEC bridge
 ├── server/
 │   ├── sabr/
 │   │   └── sabr.mjs               # SABR token handling, retries, captions
 │   └── tubehaus_server.py         # IPv4 DNS, live pull, GVPool, H.264 filter, error recovery
 ├── tubehaus_ext/
-│   └── autoplay.js                # CEC volume bridge → yt.settings sync
+│   ├── autoplay.js                # CEC volume bridge -> yt.settings sync
+│   └── manifest.json              # Chrome extension manifest (v3)
 └── web/
     └── y/
         └── player.js              # Shaka config, quality/codec pref, error recovery, CEC muted
@@ -70,6 +75,29 @@ Toshiba Remote → CEC → cec_volume.py:8765 → autoplay.js poll (3s)
   → player.js init reads settings.volume/settings.muted
   → player.js volumechange writes back to settings
 ```
+
+### 1b. CEC daemon (`cec_volume.py`) + systemd service
+
+The bridge itself (`cec_volume.py`) runs on the Pi host (not inside the TubeHaus container) and exposes `http://127.0.0.1:8765/volume` plus a `/health` endpoint. The upgraded version:
+
+- Reconnects `cec-client` with exponential backoff if it ever exits
+- Handles `SIGTERM`/`SIGINT` and cleans up
+- Honours `CEC_PORT`, `CEC_STEP`, `CEC_DEFAULT_VOL`, `CEC_STATE_FILE`, `CEC_LOG_FILE`, `CEC_NAME`, `CEC_HANDLE_POWER` env overrides
+- Logs to stdout and to `CEC_LOG_FILE` (default `/home/user/cec_volume.log`)
+
+Install it as a systemd service so it survives reboots and restarts on failure:
+
+```bash
+sudo cp deploy/tubehaus-cec-volume.service /etc/systemd/system/
+sudo cp cec_volume.py /home/user/cec_volume.py
+sudo systemctl daemon-reload
+sudo systemctl enable --now tubehaus-cec-volume.service
+# verify
+curl http://localhost:8765/volume   # {"vol": 80, "mute": false}
+curl http://localhost:8765/health   # {"ok": true, "vol": 80, "mute": false}
+```
+
+The existing `tubehaus-cec-volume.service` on this kiosk already runs it; the watchdog (`kiosk_watchdog.sh`) polls `:8765/volume` every 60s and restarts the service if it fails.
 
 ### 2. Pi 4 Hardware Decode (`server/tubehaus_server.py`, `docker-compose.yml`)
 
@@ -160,7 +188,8 @@ Already applied via:
 1. **Docker:** `docker-compose.yml` mounts local `server/tubehaus_server.py`
 2. **Web assets:** Served from `/home/user/tubehaus/web` (bind mount in docker-compose)
 3. **Extension:** Chromium launched with `--load-extension=/home/user/tubehaus_ext`
-4. **CEC daemon:** `cec_volume.py` running as service on :8765
+4. **CEC daemon:** `cec_volume.py` running as `tubehaus-cec-volume.service` on :8765 (see 1b above)
+5. **HDMI audio:** `setup-hdmi-audio.sh` sets the HDMI ALSA sink as default at 100%
 
 ### To Apply to Clean TubeHaus Checkout
 
@@ -179,6 +208,15 @@ cp tubehaus-cec-tweaks/tubehaus_ext/autoplay.js tubehaus_ext/
 
 # 4. Docker (optional — if not using local server.py mount)
 cp tubehaus-cec-tweaks/docker-compose.yml .
+
+# 5. CEC daemon (runs on the Pi host, not in the container)
+cp tubehaus-cec-tweaks/cec_volume.py /home/user/cec_volume.py
+sudo cp tubehaus-cec-tweaks/deploy/tubehaus-cec-volume.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now tubehaus-cec-volume.service
+
+# 6. HDMI audio (optional, run once on boot)
+bash tubehaus-cec-tweaks/setup-hdmi-audio.sh
 
 # Rebuild/restart
 docker compose up -d --build

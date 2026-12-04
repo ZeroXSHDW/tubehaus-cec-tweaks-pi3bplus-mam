@@ -1,2 +1,4 @@
 # TubeHaus CEC Tweaks - only source files
+__pycache__/
+*.py[cod]
 !.gitignore
