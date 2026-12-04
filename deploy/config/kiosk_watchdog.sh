@@ -178,7 +178,13 @@ check_video_progress() {
 restart_cec_bridge() {
     log "Restarting CEC volume bridge..."
     systemctl restart tubehaus-cec-volume 2>/dev/null || true
-    sleep 3
+    # Fallback: kill and restart directly if systemd is not available
+    if ! curl -s -f http://localhost:8765/health --max-time 3 >/dev/null 2>&1; then
+        pkill -f "cec_volume.py" 2>/dev/null || true
+        sleep 1
+        nohup /usr/bin/python3 /home/user/cec_volume.py > /dev/null 2>&1 &
+        sleep 3
+    fi
 }
 
 # Function to restart the whole kiosk session (X11 + Chromium)

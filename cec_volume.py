@@ -57,6 +57,36 @@ except (ValueError, TypeError):
     KEY_MAP = {}
 KEY_MAP.update({int(k, 0): v for k, v in DEFAULT_KEY_MAP.items() if int(k, 0) not in KEY_MAP})
 
+# Read personal preferences from preferences.env as fallback for settings not
+# already provided via environment variables. This lets users set defaults in
+# user-config/preferences.env without editing systemd overrides.
+def load_preferences_env():
+    global AUTO_STANDBY_MIN, CEC_NAME
+    pref = os.environ.get("CEC_PREFS_FILE", "/home/user/tubehaus-cec-tweaks/user-config/preferences.env")
+    try:
+        with open(pref) as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if "=" in line:
+                    k, v = line.split("=", 1)
+                    k = k.strip()
+                    v = v.strip().strip("'").strip('"')
+                    if k == "CEC_AUTO_STANDBY_MIN" and "CEC_AUTO_STANDBY_MIN" not in os.environ:
+                        AUTO_STANDBY_MIN = int(v)
+                    elif k == "CEC_NAME" and "CEC_NAME" not in os.environ:
+                        CEC_NAME = v
+                    elif k == "CHANNEL_IDS" and "channel_ids" not in settings:
+                        settings["channel_ids"] = [c.strip() for c in v.split(",") if c.strip()]
+    except FileNotFoundError:
+        pass
+    except Exception:
+        pass
+
+
+load_preferences_env()
+
 vol = DEFAULT_VOL
 mute = False
 action = None         # "next"|"prev"|"play_pause"|"up"|"down"|"left"|"right"|"select"|"back"|"home"|"info"|None, returned once by /volume then cleared
