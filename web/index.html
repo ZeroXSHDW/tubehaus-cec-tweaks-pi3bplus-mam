@@ -31,6 +31,7 @@
     if (s.hideShorts) document.documentElement.classList.add("no-shorts");
     if (s.hideLogo) document.documentElement.classList.add("no-logo"); } catch (e) { }
 </script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 </head>
 <body data-route="">
 <header id="mast">
@@ -57,6 +58,7 @@
     <button id="msearch" class="ib" aria-label="검색"><svg class="ic" viewBox="0 -960 960 960" aria-hidden="true"><path d="M380-320q-109 0-184.5-75.5T120-580q0-109 75.5-184.5T380-840q109 0 184.5 75.5T640-580q0 44-14 83t-38 69l224 224q11 11 11 28t-11 28q-11 11-28 11t-28-11L532-372q-30 24-69 38t-83 14Zm0-80q75 0 127.5-52.5T560-580q0-75-52.5-127.5T380-760q-75 0-127.5 52.5T200-580q0 75 52.5 127.5T380-400Z"/></svg></button>
     <button id="bell" class="ib" aria-label="알림"><svg class="ic" viewBox="0 -960 960 960" aria-hidden="true"><path d="M200-200q-17 0-28.5-11.5T160-240q0-17 11.5-28.5T200-280h40v-280q0-83 50-147.5T420-792v-28q0-25 17.5-42.5T480-880q25 0 42.5 17.5T540-820v28q80 20 130 84.5T720-560v280h40q17 0 28.5 11.5T800-240q0 17-11.5 28.5T760-200H200Zm280-300Zm0 420q-33 0-56.5-23.5T400-160h160q0 33-23.5 56.5T480-80ZM320-280h320v-280q0-66-47-113t-113-47q-66 0-113 47t-47 113v280Z"/></svg><span class="badge" hidden></span></button>
     <button id="acct" class="ib acct" aria-label="계정"><span>나</span></button>
+    <button id="qrBtn" class="ib acct" aria-label="QR 코드"><svg class="ic" viewBox="0 -960 960 960" aria-hidden="true"><path d="M200-120q-33 0-56.5-23.5T120-200v-160q0-17 11.5-28.5T160-400h40v-160q0-33 23.5-56.5T260-720v40q17 0 28.5 11.5T320-640v160h240v-160q0-33 23.5-56.5T640-960q17 0 28.5 11.5T700-880v160q17 0 28.5 11.5T760-680v-40q0-17 11.5-28.5T800-480h40v160q0 17-11.5 28.5T800-240q0 33-23.5 56.5T720-120H200Zm80-240v-80h80v80h-80Zm0 480v-80h80v80h-80Zm-240 0v-80h80v80h-80Zm240-480v-80h80v80h-80Zm160 0v-80h80v80h-80Zm80 80v-80h80v80h-80Zm0-240v-80h80v80h-80Z"/></svg></button>
   </div>
 </header>
 
@@ -125,6 +127,27 @@
 <div id="modal"></div>
 <div id="toast"></div>
 
+<div id="qrModal" class="qr-modal" hidden>
+  <div class="qr-backdrop" onclick="closeQr()"></div>
+  <div class="qr-box">
+    <div class="qr-title">QR 코드 &mdash; 휴대폰으로 열기</div>
+    <div id="qrCode"></div>
+    <div class="qr-url" id="qrUrl"></div>
+    <button class="qr-close" onclick="closeQr()">닫기</button>
+  </div>
+</div>
+
+<style>
+  .qr-modal { position: fixed; inset: 0; z-index: 2147483647; display: flex; align-items: center; justify-content: center; }
+  .qr-backdrop { position: absolute; inset: 0; background: rgba(0,0,0,0.6); backdrop-filter: blur(4px); }
+  .qr-box { position: relative; background: #111827; border: 1px solid #374151; border-radius: 16px; padding: 24px; text-align: center; max-width: 320px; width: 90vw; color: #fff; font: 14px system-ui; }
+  .qr-title { font-size: 1rem; margin-bottom: 16px; color: #fbbf24; }
+  #qrCode { margin: 0 auto 12px; }
+  .qr-url { font-size: 0.8rem; color: #9ca3af; word-break: break-all; margin-bottom: 16px; }
+  .qr-close { background: #374151; border: 1px solid #4b5563; color: #fff; padding: 8px 16px; border-radius: 8px; cursor: pointer; font: inherit; }
+  .qr-close:hover { background: #4b5563; }
+</style>
+
 <script>
   // diagnostics: log where weak devices (TVs) stall to the server (/api/p/plog) - errors, long tasks, boot time.
   (function () {
@@ -145,6 +168,22 @@
       .observe({ type: "longtask", buffered: true }); } catch (e) { }
     if (isTvUa) setTimeout(function () { beacon({ ev: "alive10s", tv: document.documentElement.className, cards: document.querySelectorAll(".card").length, step: window.__step || "" }); }, 10000);
   })();
+</script>
+
+<script>
+  function openQr() {
+    var modal = document.getElementById('qrModal');
+    var qrEl = document.getElementById('qrCode');
+    var urlEl = document.getElementById('qrUrl');
+    var url = location.href;
+    urlEl.textContent = url;
+    qrEl.innerHTML = '';
+    try { new QRCode(qrEl, { text: url, width: 240, height: 240, colorDark: '#000000', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.H }); } catch (e) {}
+    modal.hidden = false;
+  }
+  function closeQr() { document.getElementById('qrModal').hidden = true; }
+  document.getElementById('qrBtn')?.addEventListener('click', function (e) { e.preventDefault(); openQr(); });
+  addEventListener('keydown', function (e) { if (e.key === 'Escape') closeQr(); });
 </script>
 <!-- the interface language first, then the app (#106: no top-level await for older TV browsers) -->
 <script type="module">import("/y/i18n.js").then((m) => m.ready).then(() => import("/y/main.js?v=__V__"));</script>
