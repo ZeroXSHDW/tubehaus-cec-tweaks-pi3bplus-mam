@@ -140,14 +140,9 @@
   }
 
   function nav(href) {
-    try {
-      var a = document.createElement('a');
-      a.href = href;
-      a.style.display = 'none';
-      (document.body || document.documentElement).appendChild(a);
-      a.click();
-      a.remove();
-    } catch (e) { location.replace(href); }
+    // location.replace is the most reliable way to navigate in Chromium --app= mode.
+    // a.click() on a dynamically created anchor often does not trigger the SPA router.
+    location.replace(href);
   }
 
   function goIndex(i) {
