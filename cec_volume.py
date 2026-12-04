@@ -556,6 +556,27 @@ class Handler(BaseHTTPRequestHandler):
             self._cors()
             self.end_headers()
             return
+        if path == "/action/restart_cec_bridge":
+            import subprocess
+            try:
+                subprocess.run(["pkill", "-f", "cec_volume.py"], capture_output=True, timeout=5)
+            except Exception:
+                pass
+            self.send_response(204)
+            self._cors()
+            self.end_headers()
+            return
+        if path == "/action/restart_kiosk":
+            import subprocess
+            try:
+                subprocess.run(["pkill", "-f", "chromium.*kiosk"], capture_output=True, timeout=5)
+                subprocess.run(["pkill", "-f", "X.*:0"], capture_output=True, timeout=5)
+            except Exception:
+                pass
+            self.send_response(204)
+            self._cors()
+            self.end_headers()
+            return
         if path == "/input/switch":
             switch_input_to_pi()
             self.send_response(204)

@@ -313,6 +313,25 @@
   </div>
 </div>
 
+<!-- CEC Devices -->
+<div class="card">
+  <h2>&#128251; CEC Devices</h2>
+  <div id="deviceList" style="font-size:0.85rem;color:#e2e8f0">Loading devices...</div>
+</div>
+
+<!-- System -->
+<div class="card">
+  <h2>&#128187; System</h2>
+  <div class="btn-group btn-grid-3" style="margin-top: 10px">
+    <button class="small" onclick="restartCecBridge()">Restart CEC Bridge</button>
+    <button class="small" onclick="restartKiosk()">Restart Kiosk</button>
+    <button class="small" onclick="checkTubehaus()">Check TubeHaus</button>
+  </div>
+  <div style="margin-top: 8px">
+    <div id="systemStatus" style="font-size:0.8rem;color:#94a3b8"></div>
+  </div>
+</div>
+
 <!-- Sleep Timer -->
 <div class="card">
   <h2>&#9200; Sleep Timer</h2>
@@ -660,6 +679,71 @@
         status.textContent = 'Failed to clear history.';
       });
   }
+
+  function fetchDevices() {
+    fetch(BASE + '/device/list', { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (d) {
+        var devs = d.devices || [];
+        var el = document.getElementById('deviceList');
+        if (devs.length === 0) {
+          el.textContent = 'No CEC devices detected';
+          return;
+        }
+        el.innerHTML = devs.map(function (d) {
+          return '<div style="margin:4px 0;padding:6px;background:rgba(255,255,255,0.05);border-radius:4px;border-left:3px solid #fbbf24">' +
+                 '<strong>' + esc(d.type || 'device') + '</strong>: ' + (d.name || 'unknown') +
+                 '</div>';
+        }).join('');
+      })
+      .catch(function () {
+        document.getElementById('deviceList').textContent = 'Failed to load devices';
+      });
+  }
+
+  function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+  function restartCecBridge() {
+    var status = document.getElementById('systemStatus');
+    status.textContent = 'Restarting CEC bridge (watchdog will restore within ~60s)...';
+    api('POST', '/action/restart_cec_bridge')
+      .then(function () {
+        setTimeout(function () { status.textContent = 'CEC bridge restart requested.'; }, 1000);
+      })
+      .catch(function () {
+        status.textContent = 'Failed to restart CEC bridge.';
+      });
+  }
+
+  function restartKiosk() {
+    if (!confirm('Restart the entire kiosk session (X11 + Chromium)?')) return;
+    var status = document.getElementById('systemStatus');
+    status.textContent = 'Restarting kiosk session...';
+    api('POST', '/action/restart_kiosk')
+      .then(function () {
+        setTimeout(function () { status.textContent = 'Kiosk restart requested.'; }, 1000);
+      })
+      .catch(function () {
+        status.textContent = 'Failed to restart kiosk.';
+      });
+  }
+
+  function checkTubehaus() {
+    var status = document.getElementById('systemStatus');
+    status.textContent = 'Checking TubeHaus...';
+    fetch('http://localhost/channel/UCtqJjb-miZrlCYrQq4iXfgQ', { cache: 'no-store', mode: 'no-cors' })
+      .then(function () {
+        status.textContent = 'TubeHaus is reachable.';
+        setTimeout(function () { status.textContent = ''; }, 3000);
+      })
+      .catch(function () {
+        status.textContent = 'TubeHaus not reachable.';
+      });
+  }
+
+  // Poll device list periodically
+  fetchDevices();
+  setInterval(fetchDevices, 30000);
 </script>
 
 </body>
