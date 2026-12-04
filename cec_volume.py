@@ -109,6 +109,7 @@ power_on = True       # TV power state (optimistic, updated by CEC messages)
 now_playing = None    # {"id":..., "title":..., "channel":..., "startedAt":...} set by extension
 lock = threading.Lock()
 stop = threading.Event()
+cec_traffic = []        # last 100 CEC traffic lines for /cec/discover key mapping
 
 
 def now_ts():
@@ -197,6 +198,37 @@ def set_vol(v):
         if vol > 0:
             mute = False
         save()
+
+
+def send_cec_command(cmd):
+    """Send a raw CEC command via cec-client (e.g. 'tx 50:44:41' for Vol Up)."""
+    try:
+        p = subprocess.Popen(["cec-client", "-s", "-d", "5", "-o", CEC_NAME],
+                             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, text=True)
+        try:
+            p.communicate(cmd + "\n", timeout=3)
+        except Exception:
+            p.kill()
+    except Exception:
+        pass
+
+
+def send_cec_volume(new_vol):
+    """Send CEC Audio System volume up/down commands to match new_vol."""
+    global vol
+    with lock:
+        cur = vol
+        diff = new_vol - cur
+        if abs(diff) < 5:
+            return  # don't spam CEC for tiny changes
+        steps = abs(diff) // 5
+        cmd_op = "44:41" if diff > 0 else "44:42"  # Volume Up / Volume Down
+        release = "44:45"  # User Control Released
+        for _ in range(steps):
+            send_cec_command("tx 50:%s" % cmd_op)
+            time.sleep(0.1)
+        send_cec_command("tx 50:%s" % release)
 
 
 def set_mute(m):
@@ -485,13 +517,24 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             data = {}
         if path == "/volume/set":
+            new_vol = vol
+            new_mute = mute
             with lock:
                 if "vol" in data:
-                    vol = max(0, min(100, int(data["vol"])))
+                    new_vol = max(0, min(100, int(data["vol"])))
                 if "mute" in data:
-                    mute = bool(data["mute"])
+                    new_mute = bool(data["mute"])
+                vol_changed = new_vol != vol
+                vol = new_vol
+                if vol > 0:
+                    mute = False
+                else:
+                    mute = new_mute
                 save()
-                body_out = json.dumps({"vol": vol, "mute": mute}).encode()
+            # Send actual CEC commands to the TV so physical volume matches
+            if vol_changed:
+                send_cec_volume(vol)
+            body_out = json.dumps({"vol": vol, "mute": mute}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self._cors()
@@ -647,6 +690,17 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body_out)
             return
+        if path == "/cec/discover":
+            with lock:
+                traffic = list(cec_traffic)
+            body_out = json.dumps({"traffic": traffic, "key_map": {hex(k): v for k, v in KEY_MAP.items()}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self._cors()
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body_out)
+            return
         self.send_response(404)
         self.end_headers()
 
@@ -682,6 +736,11 @@ def serve():
 def parse_traffic(line):
     # Received frame: "TRAFFIC: [..] >> 05:44:41"  (addr:opcode:operand...)
     debug("traffic: " + line.strip())
+    # Keep last 100 lines for /cec/discover key mapping discovery
+    with lock:
+        cec_traffic.append(line.strip())
+        if len(cec_traffic) > 100:
+            cec_traffic.pop(0)
     if ">>" not in line:
         return
     payload = line.split(">>", 1)[1].strip()
