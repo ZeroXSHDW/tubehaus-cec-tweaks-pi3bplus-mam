@@ -7498,13 +7498,20 @@ def admin_stats():
 
 def health():
     now = time.time()
-    return {"ok": True, "warp_proxy": bool(YT_PROXY), "warp_rotate": WARP_ROTATE,
+    h = {"ok": True, "warp_proxy": bool(YT_PROXY), "warp_rotate": WARP_ROTATE,
             "warp_rotations_30min": len([t for t in rot_hist if now - t < 1800]),
             "live_captions": bool(LIVECC_ENGINES), "live_caption_engines": list(LIVECC_ENGINES), "public": PUBLIC_MODE,
             "max_height": MAX_HEIGHT or None, "viewers": len([1 for t in list(viewers.values()) if now - t < 180]),
             "max_viewers": MAX_VIEWERS or None, "accounts": ACCOUNTS, "name": NAME or None, "links": LINKS,
             "sso": OIDC_NAME if OIDC else None, "app_sign_in": ACCOUNTS, "guests": GUESTS, "keep_on_server": not PUBLIC_MODE, "version": VERSION,
             "setup": setup["needed"]}
+    # CEC bridge status (kiosk volume bridge on :8765)
+    try:
+        r = urllib.request.urlopen("http://127.0.0.1:8765/health", timeout=2)
+        h["cec_bridge"] = json.loads(r.read())
+    except Exception:
+        h["cec_bridge"] = None
+    return h
 
 
 viewers, rate, load_lk = {}, {}, threading.Lock()   # ip -> last seen / (tokens, time)
@@ -8132,6 +8139,8 @@ class H(BaseHTTPRequestHandler):
             return
         if p.endswith("/api/p/health"):
             return self.send(200, health())
+        if p.startswith("/api/p/cec/"):
+            return self.proxy_cec()
         if p.endswith("/plog"):
             # the player is the only place that sees a playback failure; without this
             # beacon a video that dies mid-playback leaves no trace on the server
@@ -8396,6 +8405,31 @@ class H(BaseHTTPRequestHandler):
             pass
         finally:
             r.close()
+
+    def proxy_cec(self):
+        # Proxy CEC bridge requests so the web frontend can reach the bridge
+        # through this server's port instead of 8765 directly.
+        sub = self.path[len("/api/p/cec/"):]
+        try:
+            r = urllib.request.urlopen("http://127.0.0.1:8765/" + sub,
+                                       timeout=5)
+            body = r.read()
+            code = r.status
+            ctype = r.headers.get("Content-Type", "application/json")
+        except urllib.error.HTTPError as e:
+            body = str(e).encode()
+            code = e.code
+            ctype = "text/plain"
+        except Exception as ex:
+            body = ("CEC bridge unreachable: %s" % ex).encode()
+            code = 502
+            ctype = "text/plain"
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def image(self):
         # /vi/<id>/<name>.jpg, /ggpht/..., /sb/i/...: pictures from YouTube's servers, so the viewer's browser talks only to this one
