@@ -1,98 +1,231 @@
-# TubeHaus CEC Volume Control Tweaks
+# TubeHaus Pi 4 Kiosk Tweaks
 
-Minimal patchset enabling **HDMI-CEC volume control via Toshiba TV remote** on a Raspberry Pi 4 kiosk running TubeHaus.
+Complete patchset for running TubeHaus on a **Raspberry Pi 4 kiosk** with **Toshiba TV remote (HDMI-CEC) volume control**.
 
-## Problem
-
-The `cec_volume.py` daemon (port 8765) correctly exposed TV remote volume/mute state, but:
-1. `autoplay.js` only applied it to the `<video>` element — didn't persist to TubeHaus settings
-2. `player.js` hardcoded `v.muted = false` on init and only saved volume when not muted
-3. Volume reset on every video transition / page reload
-
-## Solution
-
-Three surgical changes sync CEC state → TubeHaus settings → player:
-
-| File | Change |
-|------|--------|
-| `tubehaus_ext/autoplay.js` | Added `syncVolumeToSettings(vol, muted)` — writes CEC state to `localStorage['yt.settings']` on every 3s poll |
-| `web/y/player.js:219` | Read `settings.muted` on player init (was `v.muted = false`) |
-| `web/y/player.js:943` | Persist `settings.muted = v.muted` on every `volumechange` event |
-
-## Integration Flow
-
-```
-Toshiba Remote (HDMI-CEC)
-        ↓
-cec_volume.py :8765  →  {"vol": 0-100, "mute": true/false}
-        ↓
-autoplay.js polls every 3s
-        ↓
-<video>.volume / .muted  +  localStorage['yt.settings'] ← NEW
-        ↓
-player.js init reads settings.volume / settings.muted  ← NEW
-player.js volumechange writes back to settings          ← NEW
-```
-
-## Files in This Repo
-
-```
-tubehaus-cec-tweaks/
-├── tubehaus_ext/
-│   └── autoplay.js          # Chrome extension (Manifest V3) - polls CEC bridge, syncs to settings
-└── web/
-    └── y/
-        └── player.js        # Core player - reads/writes settings.muted
-```
-
-## Installation
-
-### 1. Prerequisites (on Pi 4 kiosk)
-
-```bash
-# CEC daemon (already running as service)
-sudo apt install cec-utils
-python3 /home/user/cec_volume.py &   # runs on :8765
-
-# Chrome extension loaded via --load-extension=/home/user/tubehaus_ext
-```
-
-### 2. Apply to TubeHaus
-
-```bash
-# In your TubeHaus checkout:
-cd /path/to/tubehaus
-
-# Replace files with patched versions
-cp tubehaus-cec-tweaks/tubehaus_ext/autoplay.js tubehaus_ext/
-cp tubehaus-cec-tweaks/web/y/player.js web/y/
-
-# Reload Chrome extension + refresh page
-```
-
-Or mount as volumes in docker-compose.yml:
-```yaml
-volumes:
-  - ./tubehaus-cec-tweaks/tubehaus_ext/autoplay.js:/srv/web/tubehaus_ext/autoplay.js:ro
-  - ./tubehaus-cec-tweaks/web/y/player.js:/srv/web/y/player.js:ro
-```
-
-## Verification
-
-1. Open `http://localhost/channel/UC...` in kiosk
-2. Use Toshiba remote: **Vol+ / Vol- / Mute**
-3. OSD appears (top-center) showing volume %
-4. Play next video → volume persists
-5. Refresh page → volume persists
-6. Check DevTools: `localStorage.getItem('yt.settings')` → shows `volume` + `muted`
+This repo contains **all modifications** from upstream TubeHaus (biolend83/tubehaus@75e29e2) needed for reliable kiosk operation.
 
 ## Upstream Reference
 
-**Original TubeHaus:** https://github.com/biolend83/tubehaus  
-**Fork with these tweaks applied:** https://github.com/ZeroXSHDW/tubehaus
+- **Original TubeHaus:** https://github.com/biolend83/tubehaus
+- **Fork with tweaks applied:** https://github.com/ZeroXSHDW/tubehaus
+- **Base commit:** `75e29e2` (Retry resume bars for cards whose position batch failed #221)
 
-This repo contains **only the CEC volume diff** — no other modifications. For full TubeHaus with additional Pi 4 optimizations (H.264-only, DNS fixes, buffer tuning, etc.), see the fork above.
+---
+
+## Changes Summary
+
+| Area | Files | Key Changes |
+|------|-------|-------------|
+| **CEC Volume** | `tubehaus_ext/autoplay.js`, `web/y/player.js` | Sync TV remote volume to TubeHaus settings, persist across videos |
+| **Pi 4 Decode** | `server/tubehaus_server.py`, `docker-compose.yml` | H.264-only (avc1), AAC audio preference — hardware decode only |
+| **Network** | `server/tubehaus_server.py`, `docker-compose.yml` | IPv4-only DNS, public resolvers (1.1.1.1/8.8.8.8/9.9.9.9), DNS retry |
+| **Live Streams** | `server/tubehaus_server.py` | 6 workers, 90 seg buffer, aggressive backfill, faster polling |
+| **SABR Tokens** | `server/sabr/sabr.mjs` | 2-failure threshold, 6 retries format, 6 retries captions |
+| **Shaka Player** | `web/y/player.js` | 180s buffer, 8 prefetch, 15 retries, codec pref AV1>VP9>H.264 |
+| **Error Recovery** | `web/y/player.js`, `server/tubehaus_server.py` | 4 VOD / 6 live retries, native HLS fallback, 10s segment timeout |
+| **Connections** | `server/tubehaus_server.py` | GVPool 16/host, gv_fetch 5 retries, keep-alive 60s |
+| **Docker** | `docker-compose.yml` | HT_WARP=0, DNS override, local server.py mount |
+
+---
+
+## File Tree
+
+```
+tubehaus-cec-tweaks/
+├── README.md                      # This file
+├── docker-compose.yml             # Docker overrides (DNS, WARP, volume mount)
+├── server/
+│   ├── sabr/
+│   │   └── sabr.mjs               # SABR token handling, retries, captions
+│   └── tubehaus_server.py         # IPv4 DNS, live pull, GVPool, H.264 filter, error recovery
+├── tubehaus_ext/
+│   └── autoplay.js                # CEC volume bridge → yt.settings sync
+└── web/
+    └── y/
+        └── player.js              # Shaka config, quality/codec pref, error recovery, CEC muted
+```
+
+---
+
+## Detailed Changes
+
+### 1. CEC Volume Control (`tubehaus_ext/autoplay.js`, `web/y/player.js`)
+
+**Problem:** Toshiba TV remote (HDMI-CEC) volume keys worked via `cec_volume.py:8765` but didn't persist across video transitions.
+
+**Root cause:** 
+- `autoplay.js` applied CEC volume to `<video>` only, never wrote to `localStorage['yt.settings']`
+- `player.js` hardcoded `v.muted = false` on init
+- `player.js` only saved `settings.volume` when not muted
+
+**Fixes:**
+- `autoplay.js`: Added `syncVolumeToSettings(vol, muted)` — called on every 3s poll
+- `player.js:219`: `v.muted = settings.muted` (reads persisted mute)
+- `player.js:943`: `settings.muted = v.muted` (persists on every volumechange)
+
+**Integration flow:**
+```
+Toshiba Remote → CEC → cec_volume.py:8765 → autoplay.js poll (3s)
+  → <video>.volume/.muted + localStorage['yt.settings']
+  → player.js init reads settings.volume/settings.muted
+  → player.js volumechange writes back to settings
+```
+
+### 2. Pi 4 Hardware Decode (`server/tubehaus_server.py`, `docker-compose.yml`)
+
+**Problem:** VP9/AV1 are software-decoded on Pi 4 (VideoCore VI), pegging CPU → under-voltage → stutter.
+
+**Fixes:**
+- `tubehaus_server.py:4035-4055`: Filter adaptive formats to **H.264 (avc1) only** for video; prefer **AAC (mp4a)** for audio, keep Opus only where no AAC exists
+- `docker-compose.yml:78`: Mount local `server/tubehaus_server.py` to override image
+
+### 3. Network Reliability (`server/tubehaus_server.py`, `docker-compose.yml`)
+
+**Problem:** Host router DNS (192.168.x.1 via Docker 127.0.0.11) times out resolving `googlevideo.com` (12-16s stalls → frozen video).
+
+**Fixes:**
+- `tubehaus_server.py:19-33`: Monkey-patch `socket.getaddrinfo` → **IPv4-only** + 1 retry on transient failure (0.3s pause)
+- `docker-compose.yml:43-46`: Container DNS → `1.1.1.1, 8.8.8.8, 9.9.9.9` (bypass router)
+- `tubehaus_server.py:4941-4970`: `gv_fetch` — 5 retries, DNS error specific retry, 403/404 no-retry
+
+### 4. Live Stream Pulling (`server/tubehaus_server.py`)
+
+**Problem:** Live streams stalled on segment gaps, slow backfill.
+
+**Fixes:**
+- `PULL_KEEP=90` (was 60), `PULL_WORKERS=6` (was 4), `PULL_IDLE=60` (was 30)
+- Backfill `last-40` (was `last-25`), pre-queue `last+1..last+3` at lower priority
+- Poll interval `0.8s` (was `1.0s`), retry wait `0.2s×attempt` (was `0.3s×attempt`)
+- Re-queue failed segments near edge with highest priority
+- 8 fetch retries (was 5), shorter 404/500 handling
+
+### 5. SABR Token Handling (`server/sabr/sabr.mjs`)
+
+**Problem:** Token "turned down" (status ≠ 1) killed format immediately.
+
+**Fixes:**
+- **2-failure threshold** before aborting format (`tokenFailures >= 2`)
+- Format retries: 4→6 attempts, max backoff 30s→60s, fail threshold 6→8
+- Caption retries: 4→6 attempts, +200ms progressive delay
+- Good token resets failure counter
+
+### 6. Shaka Player Configuration (`web/y/player.js`)
+
+**Buffering:**
+- `bufferingGoal: 180s` (was 120s), `rebufferingGoal: 2s` (was 1s)
+- `segmentPrefetchLimit: 8` (was 6), `bufferBehind: 60s` (was 30s)
+- Retries: 15 (was 10), baseDelay 150ms (was 200ms), timeout 45s (was 30s)
+
+**Manifest:**
+- Retries: 8 (was 5), baseDelay 400ms (was 500ms), timeout 30s (was 20s)
+- `liveSegmentsDelay: 15` (was 20), `ignoreMinBufferTime: true`
+
+**ABR:** Disabled, `defaultBandwidthEstimate: 2e9` (was 1e9) — assume high bandwidth
+
+**Codec preference:** AV1 (3) > VP9 (2) > H.264 (1) — applied in `pickHeight`, `dropWatch`, `rateTracks`
+
+### 7. Error Recovery (`web/y/player.js`, `server/tubehaus_server.py`)
+
+**Player-side:**
+- VOD retries: 2→4, Live retries: 3→6
+- Native HLS: 2→3 retries with quality fallback (1080p on retry)
+- Clear `badCodec` on first retry to give codec another chance
+- Additional error codes: 3002, 3003 treated as recoverable
+
+**Server-side (stream proxy):**
+- Segment timeout: 60s→10s (dead connection detected fast)
+- Resume: 8→2 zero-byte attempts before giving up
+- Resume timeout: 120s→30s
+- Log itag for debugging quality selection
+
+### 8. Connection Pooling (`server/tubehaus_server.py`)
+
+- `GVPool`: 8→16 connections/host, timeout 20→30s, hops 3→5, 3 attempts (was 2)
+- `gv_fetch`: 2→5 retries, keep-alive 50s→60s, idle 6→12/host
+- Track in-use connections to prevent pool exhaustion
+
+### 9. Docker Overrides (`docker-compose.yml`)
+
+- `HT_WARP=0` — use host IP (avoids YouTube bot wall, no WARP rotation stalls)
+- Custom DNS (1.1.1.1, 8.8.8.8, 9.9.9.9) — bypasses router DNS timeouts
+- Volume mount: `./server/tubehaus_server.py:/app/server/tubehaus_server.py:ro` — local patch
+
+---
+
+## Installation
+
+### On Pi 4 Kiosk (this system)
+
+Already applied via:
+1. **Docker:** `docker-compose.yml` mounts local `server/tubehaus_server.py`
+2. **Web assets:** Served from `/home/user/tubehaus/web` (bind mount in docker-compose)
+3. **Extension:** Chromium launched with `--load-extension=/home/user/tubehaus_ext`
+4. **CEC daemon:** `cec_volume.py` running as service on :8765
+
+### To Apply to Clean TubeHaus Checkout
+
+```bash
+cd /path/to/tubehaus
+
+# 1. Server patches
+cp tubehaus-cec-tweaks/server/tubehaus_server.py server/
+cp tubehaus-cec-tweaks/server/sabr/sabr.mjs server/sabr/
+
+# 2. Web patches
+cp tubehaus-cec-tweaks/web/y/player.js web/y/
+
+# 3. Extension
+cp tubehaus-cec-tweaks/tubehaus_ext/autoplay.js tubehaus_ext/
+
+# 4. Docker (optional — if not using local server.py mount)
+cp tubehaus-cec-tweaks/docker-compose.yml .
+
+# Rebuild/restart
+docker compose up -d --build
+```
+
+---
+
+## Verification
+
+### CEC Volume
+```bash
+# Test CEC bridge
+curl http://localhost:8765/volume
+# {"vol": 50, "mute": false}
+
+# Use Toshiba remote Vol+/Vol-/Mute
+# → OSD appears top-center
+# → Next video: volume persists
+# → Refresh: volume persists
+# → DevTools: localStorage.getItem('yt.settings') shows volume + muted
+```
+
+### H.264 Only
+```bash
+# Check formats offered for a video
+curl "http://localhost/api/p/eng/video/VIDEO_ID" | jq '.adaptive[] | select(.type|startswith("video/")) | .type'
+# Should only show avc1 (H.264), no vp9/av01
+```
+
+### DNS
+```bash
+# In container
+docker exec tubehaus-tubehaus-1 cat /etc/resolv.conf
+# nameserver 1.1.1.1
+# nameserver 8.8.8.8
+# nameserver 9.9.9.9
+```
+
+### Live Stream Buffer
+```bash
+# Watch live pull logs
+docker logs tubehaus-tubehaus-1 -f | grep "live pull"
+# Should show 6 workers, segments queued ahead
+```
+
+---
 
 ## License
 
-Matches upstream TubeHaus (MIT).
+Matches upstream TubeHaus (MIT). This patchset is provided as-is for Pi 4 kiosk deployments.
