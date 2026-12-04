@@ -101,10 +101,10 @@ exec /usr/lib/chromium/chromium \
     --disable-domain-reliability \
     --disable-client-side-phishing-detection \
     --check-for-update-interval=31536000 \
-    --disk-cache-size=33554432 \
+    --disk-cache-size=104857600 \
     --media-cache-size=100663296 \
     --renderer-process-limit=1 \
-    --disable-gpu-memory-buffer-video-frames \
     --enable-zero-copy \
     --use-gl=egl \
-    --enable-hardware-overlays
+    --enable-hardware-overlays \
+    --disable-features=VizDisplayCompositor \

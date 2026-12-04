@@ -636,13 +636,13 @@
         var stalled = Date.now() - lastProgress;
         var buffering = v.readyState < 3;
         if (buffering) {
-          if (stalled > 5000) skipNext();
-        } else if (stalled > 3000 && !stallNudged) {
+          if (stalled > 10000) skipNext();
+        } else if (stalled > 5000 && !stallNudged) {
           stallNudged = true;
           lastProgress = Date.now();
           var np = v.play();
           if (np && np.catch) np.catch(function () {});
-        } else if (stalled > 6000) {
+        } else if (stalled > 10000) {
           skipNext();
         }
       }
