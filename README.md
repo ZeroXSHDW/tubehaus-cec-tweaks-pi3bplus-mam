@@ -22,10 +22,14 @@ This repo contains **all modifications** from upstream TubeHaus (biolend83/tubeh
 | **TV Remote Navigation** | `cec_volume.py`, `tubehaus_ext/autoplay.js` | CEC up/down/left/right/select/back/home dispatched as keyboard events to navigate TubeHaus UI |
 | **TV Auto-Connect** | `deploy/config/cec-auto-connect.sh` | Auto-detect CEC adapter, udev rules, input switching on power-on, systemd override |
 | **Input Switching** | `cec_volume.py`, `tubehaus_ext/autoplay.js` | Switch TV input to Pi on video start and TV power-on (CEC Image View On) |
-| **CEC API** | `cec_volume.py` | POST /volume/set, /action/{next,prev,play_pause,up,down,left,right,select,back,home,info}, /input/switch, /power/off; GET /volume, /health (with action + power_on) |
-| **Control Dashboard** | `deploy/config/control-dashboard.html`, `deploy/config/control-server.py` | Glass-morphism web UI for volume, mute, playback, TV remote navigation, input switch, power off; serves on :8766 |
+| **CEC API** | `cec_volume.py` | POST /volume/set, /action/{next,prev,play_pause,up,down,left,right,select,back,home,info}, /input/switch, /power/off, /now-playing, /device/list; GET /volume, /health (with action + power_on) |
+| **Auto-Standby** | `cec_volume.py` | Auto TV standby after N min of no CEC activity (CEC_AUTO_STANDBY_MIN) |
+| **Now Playing API** | `cec_volume.py`, `tubehaus_ext/autoplay.js` | Extension sends now-playing info to bridge; dashboard displays title/channel/progress |
+| **Video Auto-Play** | `tubehaus_ext/autoplay.js` | Ensures video starts playing on navigation via v.play() |
+| **Keyboard Help** | `tubehaus_ext/autoplay.js` | Press ? or h to show TV remote shortcuts overlay |
+| **Control Dashboard** | `deploy/config/control-dashboard.html`, `deploy/config/control-server.py` | Glass-morphism web UI with now-playing card, volume, mute, playback, TV remote navigation, input switch, power off; serves on :8766 |
 | **Glass Theme** | `deploy/config/control-dashboard.html` | Frosted glass backdrop-filter, animated gradient background, translucent cards, neon D-pad |
-| **Persistence** | `tubehaus_ext/autoplay.js` | localStorage (survives reboots): queue position, channel index, playback history |
+| **Persistence** | `tubehaus_ext/autoplay.js` | localStorage (survives reboots): queue position, channel index, playback history, remote activity |
 | **Channel Rotation** | `tubehaus_ext/autoplay.js` | Auto-switch channel after N videos or T minutes (CHANNEL_ROTATE_VIDEOS / CHANNEL_ROTATE_MINUTES) |
 | **Number Shortcuts** | `tubehaus_ext/autoplay.js` | TV remote keys 1-9 jump to a channel; 0 cycles to next channel |
 | **Now Playing OSD** | `tubehaus_ext/autoplay.js` | Volume + now-playing title overlay on screen |
@@ -290,7 +294,12 @@ First, run with `CEC_DEBUG=1` and press each remote button; the journal/log (`/h
 The bridge exposes a one-shot `action` field (cleared after each read) plus POST endpoints for external control:
 - `GET  /volume`          → `{"vol": 60, "mute": false, "action": null, "power_on": true}`
 - `GET  /health`          → `{"ok": true, "vol": 60, "mute": false, "action": null, "power_on": true}`
+- `GET  /status`          → aggregate: vol, mute, action, power_on, now_playing
+- `GET  /device/list`     → `{"devices": [{"type": "TV", "name": "..."}]}`
+- `GET  /now-playing`     → `{"now_playing": {"id":..., "title":..., "channel":..., "startedAt":...}}`
 - `POST /volume/set`      → body `{"vol": 0-100, "mute": true|false}`
+- `POST /track/next`      → skip to next video (204)
+- `POST /track/prev`      → skip to previous video (204)
 - `POST /action/next`     → skip to next video (204)
 - `POST /action/prev`     → skip to previous video (204)
 - `POST /action/play_pause` → toggle play/pause (204)
@@ -303,15 +312,40 @@ The bridge exposes a one-shot `action` field (cleared after each read) plus POST
 - `POST /action/home`     → Navigate to home (204)
 - `POST /action/info`     → Show info OSD (204)
 - `POST /power/off`       → send CEC standby to the TV (204)
+- `POST /input/switch`    → send CEC Image View On to switch TV to Pi input (204)
+- `POST /now-playing`     → body `{"id":..., "title":..., "channel":..., "startedAt":...}` (set by autoplay extension)
 
 ### Control dashboard
-A simple web UI for volume, mute, playback next/prev/play-pause, TV remote navigation (up/down/left/right/select/back/home/info), and TV power off:
+A simple web UI for volume, mute, playback next/prev/play-pause, TV remote navigation (up/down/left/right/select/back/home/info), TV power off, and now-playing display:
 ```bash
 # Option A: open deploy/config/control-dashboard.html directly in a browser
 # Option B: serve it on :8766
 python3 deploy/config/control-server.py
 # then open http://<pi-ip>:8766
 ```
+
+To run the dashboard as a systemd service:
+```bash
+sudo cp deploy/control-dashboard.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now tubehaus-control-dashboard.service
+```
+
+To run the kiosk watchdog as a systemd service:
+```bash
+sudo cp deploy/kiosk-watchdog.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now tubehaus-kiosk-watchdog.service
+```
+
+The watchdog monitors X11, Chromium, audio playback, CEC bridge health, disk space, and CPU temperature — restarting anything that dies.
+
+### Systemd services included
+| Service | File | Purpose |
+|---------|------|---------|
+| `tubehaus-cec-volume.service` | `deploy/tubehaus-cec-volume.service` | CEC volume bridge on :8765 |
+| `tubehaus-control-dashboard.service` | `deploy/control-dashboard.service` | Control dashboard on :8766 |
+| `tubehaus-kiosk-watchdog.service` | `deploy/kiosk-watchdog.service` | Kiosk health watchdog |
 
 ### TV Auto-Connect (any TV provider)
 Run once to auto-detect your CEC adapter, install udev rules, and configure the systemd bridge:
@@ -346,6 +380,17 @@ TV remote number keys jump to a channel in the playlist:
 
 ### Now playing OSD
 Volume changes and new video starts show an on-screen display (top-center) with the volume level and current video title.
+
+### Auto-standby
+The CEC bridge can automatically put the TV into standby after N minutes of no CEC remote activity. Set `CEC_AUTO_STANDBY_MIN` in the systemd environment:
+```ini
+# /etc/systemd/system/tubehaus-cec-volume.service.d/override.conf
+Environment="CEC_AUTO_STANDBY_MIN=30"
+```
+Any CEC traffic (volume, navigation, etc.) resets the idle timer.
+
+### Keyboard shortcuts help
+Press `?` or `h` on any keyboard (or map a remote key to send these) to show an overlay of all TV remote shortcuts. The overlay auto-closes after 6 seconds.
 
 ### Persistence (survives reboots)
 Queue position, channel index, playback history, and volume/mute all persist in `localStorage`, so the kiosk resumes the same sequence after a reboot.

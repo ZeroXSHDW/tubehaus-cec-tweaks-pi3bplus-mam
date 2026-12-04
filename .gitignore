@@ -2,3 +2,16 @@
 __pycache__/
 *.py[cod]
 !.gitignore
+
+# Runtime state and logs (not source)
+*.log
+.kiosk_volume
+cec_volume.log
+kiosk_watchdog.log
+kiosk_watchdog.log.old
+
+# Environment and local config
+.env
+.env.local
+deploy/config/tubehaus.env
+deploy/config/tubehaus.env.example.local

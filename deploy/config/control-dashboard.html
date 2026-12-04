@@ -200,11 +200,34 @@
       <div class="value" id="powerValue">--</div>
     </div>
     <div class="status-item">
+      <div class="label">VPN / WARP</div>
+      <div class="value" id="vpnValue">--</div>
+    </div>
+    <div class="status-item">
       <div class="label">Pending Action</div>
       <div class="value" id="actionValue">—</div>
     </div>
   </div>
   <div class="refresh" id="refreshTime">—</div>
+</div>
+
+<!-- Now Playing -->
+<div class="card">
+  <h2>&#128249; Now Playing</h2>
+  <div class="status-row">
+    <div class="status-item" style="min-width: 200px">
+      <div class="label">Title</div>
+      <div class="value" id="npTitle" style="font-size: 0.95rem">—</div>
+    </div>
+    <div class="status-item" style="min-width: 140px">
+      <div class="label">Channel</div>
+      <div class="value" id="npChannel" style="font-size: 0.95rem">—</div>
+    </div>
+    <div class="status-item">
+      <div class="label">Progress</div>
+      <div class="value" id="npProgress">—</div>
+    </div>
+  </div>
 </div>
 
 <!-- Volume -->
@@ -286,6 +309,37 @@
     }
   }
 
+  function fetchVpnStatus() {
+    fetch('http://localhost:8765/health', { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (d) {
+        var warp = d.warp || 'off';
+        var el = document.getElementById('vpnValue');
+        el.textContent = warp === 'on' ? 'on' : 'off';
+        el.className = 'value ' + (warp === 'on' ? 'ok' : 'bad');
+      })
+      .catch(function () {
+        var el = document.getElementById('vpnValue');
+        el.textContent = '—';
+        el.className = 'value';
+      });
+  }
+
+  function updateNowPlayingUI(np) {
+    if (!np || !np.id) {
+      document.getElementById('npTitle').textContent = '—';
+      document.getElementById('npChannel').textContent = '—';
+      document.getElementById('npProgress').textContent = '—';
+      return;
+    }
+    document.getElementById('npTitle').textContent = np.title || '—';
+    document.getElementById('npChannel').textContent = np.channel || '—';
+    var cur = np.currentTime || 0;
+    var dur = np.duration || 0;
+    var pct = dur > 0 ? Math.round((cur / dur) * 100) : 0;
+    document.getElementById('npProgress').textContent = pct + '%';
+  }
+
   function fetchStatus() {
     fetch(BASE + '/volume', { cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : {}; })
@@ -294,6 +348,15 @@
         document.getElementById('bridgeStatus').textContent = 'offline';
         document.getElementById('bridgeStatus').className = 'value bad';
       });
+  }
+
+  function fetchNowPlaying() {
+    fetch(BASE + '/now-playing', { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (d) {
+        updateNowPlayingUI(d.now_playing);
+      })
+      .catch(function () {});
   }
 
   function api(method, path, body) {
@@ -340,7 +403,11 @@
   });
 
   fetchStatus();
+  fetchNowPlaying();
+  fetchVpnStatus();
   setInterval(fetchStatus, 3000);
+  setInterval(fetchNowPlaying, 5000);
+  setInterval(fetchVpnStatus, 10000);
 </script>
 
 </body>

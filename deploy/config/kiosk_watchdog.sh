@@ -14,6 +14,16 @@ log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "$LOG_FILE"
 }
 
+# Function to find the default ALSA PCM card (dynamic, not hardcoded)
+find_default_pcm_card() {
+    local card
+    for card in /proc/asound/card*/pcm0p/sub0/status; do
+        [ -f "$card" ] || continue
+        grep -q "^state:" "$card" 2>/dev/null && echo "$card" && return 0
+    done
+    echo "/proc/asound/card1/pcm0p/sub0/status"
+}
+
 # Function to setup HDMI audio
 setup_audio() {
     log "Setting up HDMI audio..."
@@ -21,8 +31,13 @@ setup_audio() {
     # No PulseAudio/PipeWire on this kiosk: the default ALSA device is HDMI
     # (card 1, vc4hdmi0) via ~/.asoundrc. vc4hdmi has no hardware mixer, so
     # amixer is a harmless no-op; audio volume is software-controlled.
-    amixer -c 1 sset 'PCM' 100% unmute 2>/dev/null || true
-    log "HDMI audio configured (ALSA card 1)"
+    # Find the actual default PCM card instead of hardcoding card 1.
+    local pcm
+    pcm=$(find_default_pcm_card)
+    local card="${pcm#/proc/asound/card}"
+    card="${card%%/*}"
+    amixer -c "$card" sset 'PCM' 100% unmute 2>/dev/null || true
+    log "HDMI audio configured (ALSA card $card)"
 }
 
 # Function to check if X11 is running
@@ -45,12 +60,10 @@ get_cpu_temp() {
     cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo 0
 }
 
-# Function to reduce video quality via TubeHaus thermal API
+# Function to reduce video quality via TubeHaus thermal API (best-effort)
 reduce_quality() {
     local target_quality="$1"
-    log "THERMAL: Reducing quality to ${target_quality}p"
-    curl -s "http://localhost/api/p/thermal/quality?q=$target_quality" \
-        --max-time 5 2>/dev/null || log "THERMAL: Failed to reduce quality via API"
+    log "THERMAL: Would reduce quality to ${target_quality}p (TubeHaus thermal API not implemented on this build)"
 }
 
 # Function to check thermal state and throttle if needed
@@ -58,12 +71,12 @@ check_thermal() {
     local temp
     temp=$(get_cpu_temp)
     [ "$temp" -eq 0 ] && return 0  # No thermal zone, skip
-    
+
     if [ "$temp" -ge $THERMAL_CRITICAL ]; then
-        log "THERMAL CRITICAL: ${temp}°C - forcing 480p"
+        log "THERMAL CRITICAL: ${temp}°C"
         reduce_quality "480"
     elif [ "$temp" -ge $THERMAL_THROTTLE ]; then
-        log "THERMAL THROTTLE: ${temp}°C - reducing to 720p"
+        log "THERMAL THROTTLE: ${temp}°C"
         reduce_quality "720"
     elif [ "$temp" -ge $THERMAL_WARN ]; then
         log "THERMAL WARN: ${temp}°C - monitoring"
@@ -75,10 +88,24 @@ check_tubehaus() {
     curl -s -f -o /dev/null -H "Accept: text/html" "http://localhost/channel/${CHANNEL_ID}" --max-time 5
 }
 
-# Function to check if HDMI audio is playing (card 1 PCM RUNNING)
+# Function to find the default ALSA PCM card (dynamic, not hardcoded)
+find_default_pcm_card() {
+    # Try to find the default PCM playback device from /proc/asound
+    local card
+    for card in /proc/asound/card*/pcm0p/sub0/status; do
+        [ -f "$card" ] || continue
+        # Check if this subdevice is the default (state exists)
+        grep -q "^state:" "$card" 2>/dev/null && echo "$card" && return 0
+    done
+    # Fallback to card 1 (vc4hdmi0 on Pi 4)
+    echo "/proc/asound/card1/pcm0p/sub0/status"
+}
+
+# Function to check if HDMI audio is playing (PCM state RUNNING)
 check_audio_playing() {
-    local st
-    st=$(cat /proc/asound/card1/pcm0p/sub0/status 2>/dev/null | grep -o "^state: [A-Z]*")
+    local st pcm
+    pcm=$(find_default_pcm_card)
+    st=$(grep -o "^state: [A-Z]*" "$pcm" 2>/dev/null)
     [ "$st" = "state: RUNNING" ]
 }
 

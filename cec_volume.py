@@ -18,7 +18,7 @@
 #   POST /track/next                            -> skip to next video
 #   POST /track/prev                            -> skip to previous video
 #   POST /power/off                             -> send CEC standby to TV
-import json, os, signal, socket, subprocess, threading, time
+import json, os, re, signal, socket, subprocess, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 STATE_FILE = os.environ.get("CEC_STATE_FILE", "/home/user/.kiosk_volume")
@@ -29,6 +29,8 @@ CEC_NAME = os.environ.get("CEC_NAME", "TubeHaus")
 LOG_FILE = os.environ.get("CEC_LOG_FILE", "/home/user/cec_volume.log")
 HANDLE_POWER = os.environ.get("CEC_HANDLE_POWER", "0") == "1"
 CEC_DEBUG = os.environ.get("CEC_DEBUG", "0") == "1"
+AUTO_STANDBY_MIN = int(os.environ.get("CEC_AUTO_STANDBY_MIN", "0"))
+AUTO_STANDBY_IDLE_SINCE = None
 
 _KEY_MAP_ENV = os.environ.get("CEC_KEY_MAP", "")
 DEFAULT_KEY_MAP = {
@@ -59,6 +61,7 @@ vol = DEFAULT_VOL
 mute = False
 action = None         # "next"|"prev"|"play_pause"|"up"|"down"|"left"|"right"|"select"|"back"|"home"|"info"|None, returned once by /volume then cleared
 power_on = True       # TV power state (optimistic, updated by CEC messages)
+now_playing = None    # {"id":..., "title":..., "channel":..., "startedAt":...} set by extension
 lock = threading.Lock()
 stop = threading.Event()
 
@@ -77,6 +80,40 @@ def log(msg):
                 f.flush()
         except Exception:
             pass
+
+
+def set_now_playing(info):
+    global now_playing
+    with lock:
+        now_playing = info if info else None
+
+
+def list_devices():
+    # Scan cec-client for connected CEC devices
+    try:
+        p = subprocess.Popen(["cec-client", "-s", "-d", "1", "-o", "TubeHaus"],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True)
+        try:
+            out, _ = p.communicate("devices\n", timeout=5)
+        except Exception:
+            p.kill()
+            out = ""
+        devs = []
+        for line in out.splitlines():
+            line = line.strip()
+            if not line or line.startswith("cec-client") or line.startswith("Copyright"):
+                continue
+            # Parse lines like: "  4.1.0.0  Playback device:  TubeHaus"
+            # or: "  0.0.0.0  TV:  Toshiba"
+            m = re.match(r'\s*[\d.]+\s+([^:]+):\s*(.*)', line)
+            if m:
+                devs.append({"type": m.group(1).strip(), "name": m.group(2).strip()})
+        if not devs:
+            devs.append({"type": "unknown", "name": "No CEC devices found"})
+        return devs
+    except Exception:
+        return [{"type": "error", "name": "cec-client not available"}]
 
 
 def debug(msg):
@@ -146,6 +183,25 @@ def set_power(on):
         power_on = bool(on)
 
 
+def reset_idle_timer():
+    global AUTO_STANDBY_IDLE_SINCE
+    with lock:
+        AUTO_STANDBY_IDLE_SINCE = None
+
+
+def start_idle_timer():
+    global AUTO_STANDBY_IDLE_SINCE
+    with lock:
+        if AUTO_STANDBY_IDLE_SINCE is None:
+            AUTO_STANDBY_IDLE_SINCE = time.time()
+
+
+def get_idle_since():
+    global AUTO_STANDBY_IDLE_SINCE
+    with lock:
+        return AUTO_STANDBY_IDLE_SINCE
+
+
 def handle_power_off():
     if not HANDLE_POWER:
         return
@@ -159,6 +215,27 @@ def handle_power_off():
             p.kill()
     except Exception:
         pass
+
+
+def warp_status():
+    """Return 'on' if Cloudflare WARP is connected, 'off' otherwise."""
+    try:
+        p = subprocess.Popen(["warp-cli", "status"],
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             text=True)
+        try:
+            out, _ = p.communicate(timeout=3)
+        except Exception:
+            p.kill()
+            out = ""
+        for line in out.splitlines():
+            if "Status" in line and "Connected" in line:
+                return "on"
+    except FileNotFoundError:
+        pass
+    except Exception:
+        pass
+    return "off"
 
 
 def switch_input_to_pi():
@@ -199,7 +276,45 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/health":
             with lock:
                 body = json.dumps({"ok": True, "vol": vol, "mute": mute,
-                                   "action": action, "power_on": power_on}).encode()
+                                   "action": action, "power_on": power_on,
+                                   "warp": warp_status()}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self._cors()
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path == "/now-playing":
+            with lock:
+                body = json.dumps({"now_playing": now_playing}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self._cors()
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path == "/device/list":
+            devs = list_devices()
+            body = json.dumps({"devices": devs}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self._cors()
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path == "/status":
+            with lock:
+                body = json.dumps({
+                    "ok": True,
+                    "vol": vol,
+                    "mute": mute,
+                    "action": action,
+                    "power_on": power_on,
+                    "now_playing": now_playing,
+                }).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self._cors()
@@ -244,6 +359,18 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body_out)
             return
+        if path == "/track/next":
+            set_action("next")
+            self.send_response(204)
+            self._cors()
+            self.end_headers()
+            return
+        if path == "/track/prev":
+            set_action("prev")
+            self.send_response(204)
+            self._cors()
+            self.end_headers()
+            return
         if path == "/action/next":
             set_action("next")
             self.send_response(204)
@@ -283,6 +410,27 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(204)
             self._cors()
             self.end_headers()
+            return
+        if path == "/device/list":
+            devs = list_devices()
+            body = json.dumps({"devices": devs}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self._cors()
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path == "/now-playing":
+            info = data if isinstance(data, dict) else {}
+            set_now_playing(info if info else None)
+            body_out = json.dumps({"now_playing": now_playing}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self._cors()
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body_out)
             return
         self.send_response(404)
         self.end_headers()
@@ -331,6 +479,8 @@ def parse_traffic(line):
     dest = addr & 0x0F
     if dest not in (0x05, 0x0F):  # audio system or broadcast
         return
+    # Any CEC traffic = user activity, reset auto-standby timer
+    reset_idle_timer()
     # Image View On (0x90) / Text View On (0x9d) = TV woke up
     if opcode in (0x90, 0x9d):
         set_power(True)
@@ -372,6 +522,22 @@ def parse_traffic(line):
 
 def cec_client_cmd():
     return ["cec-client", "-t", "a", "-o", CEC_NAME]
+
+
+def auto_standby_watchdog():
+    """Background thread: send CEC standby after AUTO_STANDBY_MIN minutes of no CEC activity."""
+    if AUTO_STANDBY_MIN <= 0:
+        return
+    while not stop.is_set():
+        if stop.wait(30):
+            return
+        idle_since = get_idle_since()
+        if idle_since is not None and (time.time() - idle_since) >= AUTO_STANDBY_MIN * 60:
+            log("AUTO-STANDBY: %d min idle, sending CEC standby" % AUTO_STANDBY_MIN)
+            set_power(False)
+            handle_power_off()
+            with lock:
+                AUTO_STANDBY_IDLE_SINCE = None
 
 
 def listen():
@@ -426,5 +592,8 @@ if __name__ == "__main__":
     load()
     save()
     threading.Thread(target=listen, daemon=True).start()
+    if AUTO_STANDBY_MIN > 0:
+        threading.Thread(target=auto_standby_watchdog, daemon=True).start()
+        log("auto-standby enabled: %d min idle" % AUTO_STANDBY_MIN)
     serve()
     stop.set()

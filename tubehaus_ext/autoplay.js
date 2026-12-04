@@ -18,6 +18,7 @@
   var CHANNEL_ROTATE_VIDEOS = 10;     // auto-switch channel after N videos (0 = disabled)
   var CHANNEL_ROTATE_MINUTES = 0;     // auto-switch channel after T minutes (0 = disabled)
   var HISTORY_SIZE = 50;              // recent videos to avoid repeating
+  var AUTO_STANDBY_MINUTES = 0;       // auto TV standby after N min of no remote activity (0 = disabled)
 
   var queue = [];      // current channel's queue [{id, views}] sorted by views desc
   var qi = 0;          // current index into current channel's queue
@@ -36,6 +37,8 @@
   var kioskVol = 0.8;
   var kioskMute = false;
   var history = [];          // recently played video ids
+  var nowPlaying = null;     // {id, title, channel, startedAt}
+  var lastRemoteActivity = Date.now(); // for auto-standby
 
   function channelId() { return CHANNEL_IDS[channelIdx] || CHANNEL_IDS[0]; }
   function channelPath() { return '/channel/' + channelId(); }
@@ -80,6 +83,7 @@
       localStorage.setItem(histKey(), JSON.stringify(history));
       localStorage.setItem('th_voc', String(videosOnChannel));
       localStorage.setItem('th_cs', String(channelSince));
+      localStorage.setItem('th_lra', String(lastRemoteActivity));
     } catch (e) {}
   }
 
@@ -96,6 +100,7 @@
       channelSince = parseInt(localStorage.getItem('th_cs') || String(Date.now()), 10) || Date.now();
       history = JSON.parse(localStorage.getItem(histKey()) || '[]');
       if (!Array.isArray(history)) history = [];
+      lastRemoteActivity = parseInt(localStorage.getItem('th_lra') || String(Date.now()), 10) || Date.now();
       if (q && q.length && isFinite(i)) {
         queue = q; qi = ((i % q.length) + q.length) % q.length;
         rebuildSet();
@@ -245,6 +250,43 @@
   }
   function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
+  function updateNowPlaying(id, title, channel) {
+    nowPlaying = { id: id, title: title || '', channel: channel || channelId(), startedAt: Date.now() };
+  }
+
+  function getNowPlaying() {
+    if (!nowPlaying) return null;
+    var v = findVideo();
+    var cur = v ? (v.currentTime || 0) : 0;
+    var dur = v ? (v.duration || 0) : 0;
+    return {
+      id: nowPlaying.id,
+      title: nowPlaying.title,
+      channel: nowPlaying.channel,
+      startedAt: nowPlaying.startedAt,
+      currentTime: cur,
+      duration: dur,
+      paused: v ? v.paused : true,
+      muted: kioskMute,
+      volume: Math.round(kioskVol * 100)
+    };
+  }
+
+  function noteRemoteActivity() {
+    lastRemoteActivity = Date.now();
+    save();
+  }
+
+  function checkAutoStandby() {
+    if (AUTO_STANDBY_MINUTES <= 0) return;
+    var idle = Date.now() - lastRemoteActivity;
+    if (idle >= AUTO_STANDBY_MINUTES * 60000) {
+      try {
+        fetch('http://localhost:8765/power/off', { method: 'POST', cache: 'no-store' }).catch(function () {});
+      } catch (e) {}
+    }
+  }
+
   function pollVolume() {
     try {
       fetch('http://localhost:8765/volume', { cache: 'no-store' })
@@ -259,17 +301,21 @@
             syncVolumeToSettings(nv, nm);
           }
           var ac = d.action;
-          if (ac === "next") { advance(); }
-          else if (ac === "prev") { goIndex(qi - 1); }
-          else if (ac === "play_pause") { togglePlayPause(); }
-          else if (ac === "up") { dispatchKey("ArrowUp"); }
-          else if (ac === "down") { dispatchKey("ArrowDown"); }
-          else if (ac === "left") { dispatchKey("ArrowLeft"); }
-          else if (ac === "right") { dispatchKey("ArrowRight"); }
-          else if (ac === "select") { dispatchKey("Enter"); }
-          else if (ac === "back") { dispatchKey("Escape"); }
-          else if (ac === "home") { nav("/"); }
-          else if (ac === "info") { showOSD("Info", ""); }
+          if (ac) {
+            noteRemoteActivity();
+            if (ac === "next") { advance(); }
+            else if (ac === "prev") { goIndex(qi - 1); }
+            else if (ac === "play_pause") { togglePlayPause(); }
+            else if (ac === "up") { dispatchKey("ArrowUp"); }
+            else if (ac === "down") { dispatchKey("ArrowDown"); }
+            else if (ac === "left") { dispatchKey("ArrowLeft"); }
+            else if (ac === "right") { dispatchKey("ArrowRight"); }
+            else if (ac === "select") { dispatchKey("Enter"); }
+            else if (ac === "back") { dispatchKey("Escape"); }
+            else if (ac === "home") { nav("/"); }
+            else if (ac === "info") { showOSD("Info", ""); }
+          }
+          checkAutoStandby();
         })
         .catch(function () {});
     } catch (e) {}
@@ -317,6 +363,25 @@
           cache: 'no-store',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ vol: Math.round(nv * 100), mute: nm })
+        }).catch(function () {});
+      }
+    } catch (e) {}
+  }
+
+  function syncNowPlayingToCEC() {
+    try {
+      var np = getNowPlaying();
+      if (np) {
+        fetch('http://localhost:8765/now-playing', {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: np.id,
+            title: np.title,
+            channel: np.channel,
+            startedAt: np.startedAt
+          })
         }).catch(function () {});
       }
     } catch (e) {}
@@ -392,6 +457,15 @@
     showOSD(v.paused ? 'Paused' : 'Playing', '');
   }
 
+  function playVideo() {
+    var v = findVideo();
+    if (!v) return;
+    if (v.paused || v.ended) {
+      var p = v.play();
+      if (p && p.catch) p.catch(function () {});
+    }
+  }
+
   function check() {
     injectFullscreenStyle();
     if (!queue.length) {
@@ -405,7 +479,7 @@
     if (isWatchPage()) {
       if (id && !idSet[id]) { goIndex(qi); return; }
 
-      if (id !== lastVidId) {
+        if (id !== lastVidId) {
         lastVidId = id;
         lastTime = -1;
         lastProgress = Date.now();
@@ -417,8 +491,11 @@
         addHistory(id);
         var titleEl = document.querySelector('h1 yt-formatted-string, h1');
         var title = titleEl ? titleEl.textContent || '' : '';
+        updateNowPlaying(id, title, channelId());
         showOSD('Now playing', title || id);
+        syncNowPlayingToCEC();
         if (shouldRotateChannel()) { goNextChannel(); return; }
+        playVideo();
       }
 
       var v = findVideo();
@@ -481,6 +558,7 @@
       var idx = +k - 1;
       if (idx >= 0 && idx < CHANNEL_IDS.length && idx !== channelIdx) {
         e.preventDefault();
+        noteRemoteActivity();
         channelIdx = idx;
         qi = 0;
         videosOnChannel = 0;
@@ -493,11 +571,58 @@
     }
     if (k === '0' && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault();
+      noteRemoteActivity();
       advanceChannel();
       if (!queue.length) { fetchQueue(function () { setTimeout(check, 5000); }); return; }
       goIndex(0);
       return;
     }
+    if (k === '?' || k === 'h' || k === 'H') {
+      e.preventDefault();
+      noteRemoteActivity();
+      showHelp();
+      return;
+    }
+  }
+
+  function showHelp() {
+    var helpEl = document.getElementById('th-help');
+    if (helpEl) {
+      helpEl.style.opacity = helpEl.style.opacity === '1' ? '0' : '1';
+      return;
+    }
+    try {
+      helpEl = document.createElement('div');
+      helpEl.id = 'th-help';
+      helpEl.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;' +
+        'z-index:2147483647;background:rgba(0,0,0,0.85);color:#fff;' +
+        'font:14px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;' +
+        'justify-content:center;padding:30px;pointer-events:auto;opacity:1;transition:opacity .2s';
+      helpEl.innerHTML =
+        '<div style="background:rgba(255,255,255,0.08);backdrop-filter:blur(12px);' +
+        'border:1px solid rgba(255,255,255,0.14);border-radius:16px;padding:30px;max-width:560px">' +
+        '<h2 style="margin-bottom:16px;font-size:1.4rem">TV Remote Shortcuts</h2>' +
+        '<table style="width:100%;border-collapse:collapse">' +
+        '<tr><td style="padding:6px 0;color:#94a3b8">1-9</td><td style="padding:6px 0;text-align:right">Jump to channel</td></tr>' +
+        '<tr><td style="padding:6px 0;color:#94a3b8">0</td><td style="padding:6px 0;text-align:right">Next channel</td></tr>' +
+        '<tr><td style="padding:6px 0;color:#94a3b8">Vol+/Vol-</td><td style="padding:6px 0;text-align:right">Volume up/down</td></tr>' +
+        '<tr><td style="padding:6px 0;color:#94a3b8">Mute</td><td style="padding:6px 0;text-align:right">Toggle mute</td></tr>' +
+        '<tr><td style="padding:6px 0;color:#94a3b8">Next/Prev Track</td><td style="padding:6px 0;text-align:right">Skip video</td></tr>' +
+        '<tr><td style="padding:6px 0;color:#94a3b8">Play/Pause</td><td style="padding:6px 0;text-align:right">Pause video</td></tr>' +
+        '<tr><td style="padding:6px 0;color:#94a3b8">▲/▼/◀/▶/✓</td><td style="padding:6px 0;text-align:right">Navigate TubeHaus UI</td></tr>' +
+        '<tr><td style="padding:6px 0;color:#94a3b8">Back</td><td style="padding:6px 0;text-align:right">Go home</td></tr>' +
+        '<tr><td style="padding:6px 0;color:#94a3b8">? or h</td><td style="padding:6px 0;text-align:right">Toggle this help</td></tr>' +
+        '</table>' +
+        '<p style="margin-top:18px;font-size:12px;color:#64748b">Press ? again to close</p>' +
+        '</div>';
+      (document.body || document.documentElement).appendChild(helpEl);
+      setTimeout(function () {
+        if (helpEl) helpEl.style.opacity = '0';
+        setTimeout(function () {
+          if (helpEl && helpEl.parentNode) helpEl.parentNode.removeChild(helpEl);
+        }, 300);
+      }, 6000);
+    } catch (e) {}
   }
 
   applySettings();
@@ -507,6 +632,7 @@
   setInterval(check, 1500);
   setInterval(pollVolume, 3000);
   setInterval(syncVolumeToCEC, 5000);
+  setInterval(syncNowPlayingToCEC, 5000);
   addEventListener('keydown', handleKey);
   function backgroundFetch() {
     if (!queue.length) fetchQueue();

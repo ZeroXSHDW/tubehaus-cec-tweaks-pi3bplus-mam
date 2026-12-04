@@ -1,0 +1,20 @@
+[Unit]
+Description=TubeHaus Kiosk Watchdog
+After=network-online.target tubehaus-cec-volume.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=user
+WorkingDirectory=/home/user
+ExecStart=/bin/bash /home/user/tubehaus-cec-tweaks/deploy/config/kiosk_watchdog.sh
+Restart=always
+RestartSec=15
+StandardOutput=journal
+StandardError=journal
+
+# Watchdog needs access to audio devices, X11, and systemctl for restarts
+SupplementaryGroups=video render
+
+[Install]
+WantedBy=multi-user.target
