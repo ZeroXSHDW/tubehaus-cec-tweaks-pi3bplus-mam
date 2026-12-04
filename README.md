@@ -4,6 +4,12 @@ Complete patchset for running TubeHaus on a **Raspberry Pi 4 kiosk** with **Tosh
 
 This repo contains **all modifications** from upstream TubeHaus (biolend83/tubehaus@75e29e2) needed for reliable kiosk operation.
 
+## Demo Video
+
+[![Kiosk Demo — DJ ICEK playing with CEC remote control](https://img.youtube.com/vi/demo/0.jpg)](demo/tubehaus-demo.mp4)
+
+15-second recording of the Pi 4 kiosk playing the DJ ICEK channel with the CEC TV remote controlling volume, navigation, and playback.
+
 ## Upstream Reference
 
 - **Original TubeHaus:** https://github.com/biolend83/tubehaus
