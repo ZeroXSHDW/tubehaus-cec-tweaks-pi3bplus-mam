@@ -40,12 +40,18 @@ Edit `user-config/preferences.env` for your setup:
 | **TV Remote Navigation** | `cec_volume.py`, `tubehaus_ext/autoplay.js` | CEC up/down/left/right/select/back/home dispatched as keyboard events to navigate TubeHaus UI |
 | **TV Auto-Connect** | `deploy/config/cec-auto-connect.sh` | Auto-detect CEC adapter, udev rules, input switching on power-on, systemd override |
 | **Input Switching** | `cec_volume.py`, `tubehaus_ext/autoplay.js` | Switch TV input to Pi on video start and TV power-on (CEC Image View On) |
-| **CEC API** | `cec_volume.py` | POST /volume/set, /action/{next,prev,play_pause,up,down,left,right,select,back,home,info}, /input/switch, /power/off, /now-playing, /device/list; GET /volume, /health (with action + power_on) |
-| **Auto-Standby** | `cec_volume.py` | Auto TV standby after N min of no CEC activity (CEC_AUTO_STANDBY_MIN) |
+| **CEC API** | `cec_volume.py` | POST /volume/set, /action/{next,prev,play_pause,up,down,left,right,select,back,home,info}, /input/switch, /power/off, /now-playing, /device/list, /channel/switch; GET /volume, /health (with action + power_on), /status (aggregate incl. now_playing + settings), /settings (GET/POST kiosk config) |
+| **Auto-Standby** | `cec_volume.py` | Auto TV standby after N min of no CEC activity (CEC_AUTO_STANDBY_MIN env var, overridable via /settings auto_standby_minutes) |
 | **Now Playing API** | `cec_volume.py`, `tubehaus_ext/autoplay.js` | Extension sends now-playing info to bridge; dashboard displays title/channel/progress |
+| **Settings API** | `cec_volume.py` | GET/POST /settings: channel_ids, auto_standby_minutes, channel_rotate_videos/minutes, history_size, pending_channel; persisted to state file; auto_standby overrides CEC_AUTO_STANDBY_MIN env var at runtime |
+| **Channel Switch** | `cec_volume.py`, `autoplay.js`, `control-dashboard.html` | POST /channel/switch sets pending_channel; extension polls settings every 30s and switches; dashboard dropdown populates from bridge settings |
+| **Multi-Pi Support** | `deploy/config/pi-detect.sh`, `deploy/config/xinitrc` | Auto-detects Pi model (4/5/Zero 2 W/CM4), HDMI output name, ALSA card number; per-family Chromium heap/accessibility flags; same config works on any Pi |
+| **Frozen-Video Detection** | `deploy/config/kiosk_watchdog.sh` | check_video_progress() polls CEC bridge /status now_playing; restarts kiosk if same video doesn't advance for VIDEO_FROZEN_THRESHOLD (5 min) |
+| **PCM Card Detection** | `deploy/config/kiosk_watchdog.sh` | find_default_pcm_card() now prefers ALSA cards in RUNNING state over closed ones |
+| **QR Code** | `web/index.html` (public repo ZeroXSHDW/tubehaus-pi) | QR code button next to "나" (you) in top nav bar; modal shows current page URL scannable from phone |
 | **Video Auto-Play** | `tubehaus_ext/autoplay.js` | Ensures video starts playing on navigation via v.play() |
 | **Keyboard Help** | `tubehaus_ext/autoplay.js` | Press ? or h to show TV remote shortcuts overlay |
-| **Control Dashboard** | `deploy/config/control-dashboard.html`, `deploy/config/control-server.py` | Glass-morphism web UI with now-playing card, volume, mute, playback, TV remote navigation, input switch, power off; serves on :8766 |
+| **Control Dashboard** | `deploy/config/control-dashboard.html`, `deploy/config/control-server.py` | Glass-morphism web UI on :8766; now-playing card, volume, mute, playback next/prev/play-pause, TV remote navigation, channel switcher dropdown, input switch, power off, VPN/WARP status |
 | **Glass Theme** | `deploy/config/control-dashboard.html` | Frosted glass backdrop-filter, animated gradient background, translucent cards, neon D-pad |
 | **Persistence** | `tubehaus_ext/autoplay.js` | localStorage (survives reboots): queue position, channel index, playback history, remote activity |
 | **Channel Rotation** | `tubehaus_ext/autoplay.js` | Auto-switch channel after N videos or T minutes (CHANNEL_ROTATE_VIDEOS / CHANNEL_ROTATE_MINUTES) |
@@ -312,9 +318,10 @@ First, run with `CEC_DEBUG=1` and press each remote button; the journal/log (`/h
 The bridge exposes a one-shot `action` field (cleared after each read) plus POST endpoints for external control:
 - `GET  /volume`          → `{"vol": 60, "mute": false, "action": null, "power_on": true}`
 - `GET  /health`          → `{"ok": true, "vol": 60, "mute": false, "action": null, "power_on": true}`
-- `GET  /status`          → aggregate: vol, mute, action, power_on, now_playing
+- `GET  /status`          → aggregate: vol, mute, action, power_on, now_playing, settings
 - `GET  /device/list`     → `{"devices": [{"type": "TV", "name": "..."}]}`
 - `GET  /now-playing`     → `{"now_playing": {"id":..., "title":..., "channel":..., "startedAt":...}}`
+- `GET  /settings`        → `{"ok": true, "settings": {...}}` (channel_ids, auto_standby_minutes, etc.)
 - `POST /volume/set`      → body `{"vol": 0-100, "mute": true|false}`
 - `POST /track/next`      → skip to next video (204)
 - `POST /track/prev`      → skip to previous video (204)
@@ -331,10 +338,12 @@ The bridge exposes a one-shot `action` field (cleared after each read) plus POST
 - `POST /action/info`     → Show info OSD (204)
 - `POST /power/off`       → send CEC standby to the TV (204)
 - `POST /input/switch`    → send CEC Image View On to switch TV to Pi input (204)
+- `POST /channel/switch`  → body `{"channel_id": "..."}` sets pending_channel for extension to switch (204)
 - `POST /now-playing`     → body `{"id":..., "title":..., "channel":..., "startedAt":...}` (set by autoplay extension)
+- `POST /settings`        → body `{"channel_ids": [...], "auto_standby_minutes": N, ...}` updates kiosk config (200)
 
 ### Control dashboard
-A simple web UI for volume, mute, playback next/prev/play-pause, TV remote navigation (up/down/left/right/select/back/home/info), TV power off, and now-playing display:
+A simple web UI for volume, mute, playback next/prev/play-pause, TV remote navigation (up/down/left/right/select/back/home/info), channel switcher dropdown, TV power off, input switch, now-playing display, and VPN/WARP status:
 ```bash
 # Option A: open deploy/config/control-dashboard.html directly in a browser
 # Option B: serve it on :8766

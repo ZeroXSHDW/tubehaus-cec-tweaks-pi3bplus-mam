@@ -68,6 +68,7 @@ settings = {          # user-configurable kiosk settings
     "channel_rotate_videos": 0,
     "channel_rotate_minutes": 0,
     "history_size": 50,
+    "pending_channel": None,
 }
 lock = threading.Lock()
 stop = threading.Event()
@@ -441,6 +442,18 @@ class Handler(BaseHTTPRequestHandler):
             self._cors()
             self.end_headers()
             return
+        if path == "/channel/switch":
+            ch = data.get("channel_id") if isinstance(data, dict) else None
+            if ch:
+                with lock:
+                    settings["pending_channel"] = ch
+                    save()
+                self.send_response(204)
+            else:
+                self.send_response(400)
+            self._cors()
+            self.end_headers()
+            return
         if path == "/input/switch":
             switch_input_to_pi()
             self.send_response(204)
@@ -561,15 +574,19 @@ def cec_client_cmd():
 
 
 def auto_standby_watchdog():
-    """Background thread: send CEC standby after AUTO_STANDBY_MIN minutes of no CEC activity."""
-    if AUTO_STANDBY_MIN <= 0:
-        return
+    """Background thread: send CEC standby after auto_standby_minutes of no CEC activity.
+    Reads settings['auto_standby_minutes'] each loop so the /settings API can override
+    the CEC_AUTO_STANDBY_MIN env var at runtime."""
     while not stop.is_set():
         if stop.wait(30):
             return
+        with lock:
+            mins = settings.get("auto_standby_minutes", 0) or AUTO_STANDBY_MIN
+        if mins <= 0:
+            continue
         idle_since = get_idle_since()
-        if idle_since is not None and (time.time() - idle_since) >= AUTO_STANDBY_MIN * 60:
-            log("AUTO-STANDBY: %d min idle, sending CEC standby" % AUTO_STANDBY_MIN)
+        if idle_since is not None and (time.time() - idle_since) >= mins * 60:
+            log("AUTO-STANDBY: %d min idle, sending CEC standby" % mins)
             set_power(False)
             handle_power_off()
             with lock:
@@ -628,8 +645,8 @@ if __name__ == "__main__":
     load()
     save()
     threading.Thread(target=listen, daemon=True).start()
+    threading.Thread(target=auto_standby_watchdog, daemon=True).start()
     if AUTO_STANDBY_MIN > 0:
-        threading.Thread(target=auto_standby_watchdog, daemon=True).start()
-        log("auto-standby enabled: %d min idle" % AUTO_STANDBY_MIN)
+        log("auto-standby enabled: %d min idle (env; overridable via /settings)" % AUTO_STANDBY_MIN)
     serve()
     stop.set()

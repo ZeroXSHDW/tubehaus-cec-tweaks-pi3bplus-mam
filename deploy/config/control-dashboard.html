@@ -412,17 +412,38 @@
   fetchStatus();
   fetchNowPlaying();
   fetchVpnStatus();
+  fetchChannels();
   setInterval(fetchStatus, 3000);
   setInterval(fetchNowPlaying, 5000);
   setInterval(fetchVpnStatus, 10000);
+  setInterval(fetchChannels, 30000);
+
+  function fetchChannels() {
+    fetch(BASE + '/settings', { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (d) {
+        var ids = d.settings && d.settings.channel_ids || [];
+        var sel = document.getElementById('channelSelect');
+        var current = sel.value;
+        sel.innerHTML = '';
+        ids.forEach(function (id) {
+          var o = document.createElement('option');
+          o.value = id;
+          o.textContent = id === 'UCtqJjb-miZrlCYrQq4iXfgQ' ? 'DJ ICEK' : id;
+          sel.appendChild(o);
+        });
+        if (ids.indexOf(current) >= 0) sel.value = current;
+      })
+      .catch(function () {});
+  }
 
   function switchChannel() {
     var sel = document.getElementById('channelSelect');
     var ch = sel.value;
     if (!ch) return;
-    fetch(BASE + '/action/home', { method: 'POST', cache: 'no-store' })
+    api('POST', '/channel/switch', { channel_id: ch })
       .then(function () {
-        window.location.href = 'http://localhost/channel/' + ch;
+        fetchStatus();
       })
       .catch(function () {});
   }

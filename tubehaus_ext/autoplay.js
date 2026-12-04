@@ -479,6 +479,39 @@
         if (typeof s.channel_rotate_videos === 'number') CHANNEL_ROTATE_VIDEOS = s.channel_rotate_videos;
         if (typeof s.channel_rotate_minutes === 'number') CHANNEL_ROTATE_MINUTES = s.channel_rotate_minutes;
         if (typeof s.history_size === 'number') HISTORY_SIZE = s.history_size;
+        if (s.pending_channel && s.pending_channel !== channelId()) {
+          var idx = CHANNEL_IDS.indexOf(s.pending_channel);
+          if (idx >= 0) {
+            channelIdx = idx;
+            qi = 0;
+            videosOnChannel = 0;
+            channelSince = Date.now();
+            queue = [];
+            save();
+            goIndex(0);
+          }
+        }
+      })
+      .catch(function () {});
+  }
+
+  function checkPendingChannel() {
+    fetch('http://localhost:8765/settings', { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (d) {
+        var s = d.settings || {};
+        if (s.pending_channel && s.pending_channel !== channelId()) {
+          var idx = CHANNEL_IDS.indexOf(s.pending_channel);
+          if (idx >= 0) {
+            channelIdx = idx;
+            qi = 0;
+            videosOnChannel = 0;
+            channelSince = Date.now();
+            queue = [];
+            save();
+            goIndex(0);
+          }
+        }
       })
       .catch(function () {});
   }
@@ -651,6 +684,7 @@
     setInterval(pollVolume, 3000);
     setInterval(syncVolumeToCEC, 5000);
     setInterval(syncNowPlayingToCEC, 5000);
+    setInterval(checkPendingChannel, 30000);
     addEventListener('keydown', handleKey);
     function backgroundFetch() {
       if (!queue.length) fetchQueue();
