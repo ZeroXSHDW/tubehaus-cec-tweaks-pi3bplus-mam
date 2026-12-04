@@ -28,8 +28,14 @@
   button.small { padding: 8px 12px; font-size: 0.85rem; }
   .vol-group { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
   input[type=range] { flex: 1; accent-color: #2563eb; }
+  .nav-grid { display: grid; grid-template-columns: repeat(3, 60px); gap: 10px; justify-content: center; margin-top: 8px; }
+  .nav-btn { width: 60px; height: 60px; border-radius: 50%; background: #333; border: 1px solid #555; color: #eee; font-size: 1.5rem; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .nav-btn:hover { background: #444; border-color: #777; }
+  .center-btn { width: 60px; height: 60px; border-radius: 50%; background: #2563eb; border: 1px solid #3b82f6; color: #fff; font-size: 1.5rem; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .center-btn:hover { background: #3b82f6; }
   .hint { font-size: 0.8rem; color: #666; margin-top: 6px; }
   .refresh { font-size: 0.75rem; color: #666; margin-top: 4px; }
+  .nav-row { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 </style>
 </head>
 <body>
@@ -56,8 +62,8 @@
       <div class="value" id="powerValue">--</div>
     </div>
     <div class="status-item">
-      <div class="label">Pending Track</div>
-      <div class="value" id="trackValue">--</div>
+      <div class="label">Pending Action</div>
+      <div class="value" id="actionValue">—</div>
     </div>
   </div>
   <div class="refresh" id="refreshTime">--</div>
@@ -81,16 +87,38 @@
 <div class="card">
   <h2>Playback</h2>
   <div class="btn-group">
-    <button class="primary" onclick="trackNext()">Next Video</button>
-    <button class="primary" onclick="trackPrev()">Previous Video</button>
-    <button onclick="playPause()">Play / Pause</button>
+    <button class="primary" onclick="actionNext()">Next Video</button>
+    <button class="primary" onclick="actionPrev()">Previous Video</button>
+    <button onclick="actionPlayPause()">Play / Pause</button>
     <button class="danger" onclick="powerOff()">TV Power Off</button>
   </div>
 </div>
 
 <div class="card">
-  <h2>Channel Shortcuts (TV remote 1-9, 0)</h2>
-  <p class="hint">Press number keys on the TV remote to jump to a channel in the playlist. 0 cycles to the next channel.</p>
+  <h2>TV Remote Navigation</h2>
+  <div class="nav-row">
+    <div class="nav-grid">
+      <div></div>
+      <button class="nav-btn" onclick="actionUp()">▲</button>
+      <div></div>
+    </div>
+    <div class="nav-grid">
+      <button class="nav-btn" onclick="actionLeft()">◀</button>
+      <button class="center-btn" onclick="actionSelect()">✓</button>
+      <button class="nav-btn" onclick="actionRight()">▶</button>
+    </div>
+    <div class="nav-grid">
+      <div></div>
+      <button class="nav-btn" onclick="actionDown()">▼</button>
+      <div></div>
+    </div>
+  </div>
+  <div class="btn-group">
+    <button class="small" onclick="actionBack()">Back</button>
+    <button class="small" onclick="actionHome()">Home</button>
+    <button class="small" onclick="actionInfo()">Info</button>
+  </div>
+  <p class="hint">TV remote number keys 1-9 jump to a playlist channel; 0 cycles to the next channel.</p>
 </div>
 
 <script>
@@ -98,8 +126,6 @@
   var volSlider = document.getElementById('volSlider');
   var volSliderVal = document.getElementById('volSliderVal');
   var ignoringSlider = false;
-
-  function fmt(v) { return v; }
 
   function updateStatus(d) {
     document.getElementById('bridgeStatus').textContent = d.ok ? 'online' : 'offline';
@@ -109,7 +135,7 @@
     document.getElementById('muteValue').className = 'value ' + (d.mute ? 'warn' : 'ok');
     document.getElementById('powerValue').textContent = d.power_on ? 'on' : 'off';
     document.getElementById('powerValue').className = 'value ' + (d.power_on ? 'ok' : 'bad');
-    document.getElementById('trackValue').textContent = d.track || '—';
+    document.getElementById('actionValue').textContent = d.action || '—';
     document.getElementById('refreshTime').textContent = 'Updated ' + new Date().toLocaleTimeString();
     if (!ignoringSlider && typeof d.vol === 'number') {
       volSlider.value = d.vol;
@@ -149,9 +175,17 @@
       .then(updateStatus);
   }
 
-  function trackNext() { api('POST', '/track/next').then(fetchStatus); }
-  function trackPrev() { api('POST', '/track/prev').then(fetchStatus); }
-  function playPause() { /* no dedicated endpoint yet; volume poll handles play_pause from CEC only */ alert('Play/Pause via CEC remote only (mapped to 0x44)'); }
+  function actionNext() { api('POST', '/action/next').then(fetchStatus); }
+  function actionPrev() { api('POST', '/action/prev').then(fetchStatus); }
+  function actionPlayPause() { api('POST', '/action/play_pause').then(fetchStatus); }
+  function actionUp() { api('POST', '/action/up').then(fetchStatus); }
+  function actionDown() { api('POST', '/action/down').then(fetchStatus); }
+  function actionLeft() { api('POST', '/action/left').then(fetchStatus); }
+  function actionRight() { api('POST', '/action/right').then(fetchStatus); }
+  function actionSelect() { api('POST', '/action/select').then(fetchStatus); }
+  function actionBack() { api('POST', '/action/back').then(fetchStatus); }
+  function actionHome() { api('POST', '/action/home').then(fetchStatus); }
+  function actionInfo() { api('POST', '/action/info').then(fetchStatus); }
   function powerOff() { if (confirm('Send CEC standby to TV?')) { api('POST', '/power/off').then(fetchStatus); } }
 
   volSlider.addEventListener('input', function () {

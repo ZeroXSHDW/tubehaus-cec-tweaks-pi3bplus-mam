@@ -1,42 +1,38 @@
 #!/bin/bash
-# HDMI Audio Setup Script - run on boot or manually
+# HDMI Audio Setup Script - run on boot or manually.
+# This system uses ALSA directly (no PulseAudio/PipeWire), so configure via amixer + ~/.asoundrc.
 
-echo "=== HDMI Audio Setup ==="
+echo "=== HDMI Audio Setup (ALSA) ==="
 
-# Wait for pipewire to start
-sleep 3
+# List ALSA cards/devices
+echo "ALSA cards:"
+aplay -l 2>/dev/null || true
 
-# List audio devices
-echo "Available sinks:"
-pactl list short sinks
+# Default ALSA device is HDMI (card 1, vc4hdmi0) via ~/.asoundrc.
+# vc4hdmi exposes no hardware mixer, so amixer is a no-op there but harmless.
+amixer -c 1 sset 'PCM' 100% unmute 2>/dev/null || true
+echo "HDMI PCM set to 100% unmute (ALSA card 1)"
 
-# Find HDMI sink
-HDMI_SINK=$(pactl list short sinks | grep -i hdmi | head -1 | cut -f1)
-if [ -n "$HDMI_SINK" ]; then
-    echo "Found HDMI sink: $HDMI_SINK"
-    pactl set-default-sink "$HDMI_SINK"
-    pactl set-sink-volume "$HDMI_SINK" 100%
-    pactl set-sink-mute "$HDMI_SINK" 0
-    echo "Set HDMI as default sink at 100% volume"
+# Ensure ~/.asoundrc points to HDMI
+if [ ! -f ~/.asoundrc ]; then
+    cat > ~/.asoundrc <<'EOF'
+pcm.!default {
+    type plug
+    slave.pcm "hw:1,0"
+}
+
+ctl.!default {
+    type hw
+    card 1
+}
+EOF
+    echo "Created ~/.asoundrc -> HDMI (card 1)"
 else
-    echo "No HDMI sink found, trying fallback..."
-    # Try common HDMI sink names
-    for sink in $(pactl list short sinks | cut -f2); do
-        if echo "$sink" | grep -qi "hdmi\|bcm2835"; then
-            echo "Trying: $sink"
-            pactl set-default-sink "$sink"
-            pactl set-sink-volume "$sink" 100%
-            pactl set-sink-mute "$sink" 0
-            break
-        fi
-    done
+    echo "~/.asoundrc already present"
 fi
 
-# Verify
-echo "Default sink:"
-pactl info | grep "Default Sink"
-
-# Test audio
-speaker-test -t sine -f 440 -l 1 -s 1 2>/dev/null || true
+# Verify default PCM
+echo "Default PCM status:"
+cat /proc/asound/card1/pcm0p/sub0/status 2>/dev/null | grep -i state || true
 
 echo "=== HDMI Audio Setup Complete ==="

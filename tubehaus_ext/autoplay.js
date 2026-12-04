@@ -251,12 +251,42 @@
             showOSD(kioskMute ? 'Muted' : 'Volume', Math.round(kioskVol * 100) + '%');
             syncVolumeToSettings(nv, nm);
           }
-          var tr = d.track;
-          if (tr === "next") { advance(); }
-          else if (tr === "prev") { goIndex(qi - 1); }
-          else if (tr === "play_pause") { togglePlayPause(); }
+          var ac = d.action;
+          if (ac === "next") { advance(); }
+          else if (ac === "prev") { goIndex(qi - 1); }
+          else if (ac === "play_pause") { togglePlayPause(); }
+          else if (ac === "up") { dispatchKey("ArrowUp"); }
+          else if (ac === "down") { dispatchKey("ArrowDown"); }
+          else if (ac === "left") { dispatchKey("ArrowLeft"); }
+          else if (ac === "right") { dispatchKey("ArrowRight"); }
+          else if (ac === "select") { dispatchKey("Enter"); }
+          else if (ac === "back") { dispatchKey("Escape"); }
+          else if (ac === "home") { nav("/"); }
+          else if (ac === "info") { showOSD("Info", ""); }
         })
         .catch(function () {});
+    } catch (e) {}
+  }
+
+  function dispatchKey(key) {
+    try {
+      var ev = new KeyboardEvent("keydown", {
+        key: key,
+        code: key,
+        bubbles: true,
+        cancelable: true,
+        view: window
+      });
+      document.dispatchEvent(ev);
+      // Also send keyup so some UI elements register the full press
+      var ev2 = new KeyboardEvent("keyup", {
+        key: key,
+        code: key,
+        bubbles: true,
+        cancelable: true,
+        view: window
+      });
+      document.dispatchEvent(ev2);
     } catch (e) {}
   }
 
@@ -266,6 +296,22 @@
       s.volume = vol;
       s.muted = muted;
       localStorage.setItem('yt.settings', JSON.stringify(s));
+    } catch (e) {}
+  }
+
+  function syncVolumeToCEC() {
+    try {
+      var s = JSON.parse(localStorage.getItem('yt.settings') || '{}');
+      var nv = typeof s.volume === 'number' ? Math.max(0, Math.min(1, s.volume)) : kioskVol;
+      var nm = !!s.muted;
+      if (Math.abs(nv - kioskVol) > 0.02 || nm !== kioskMute) {
+        fetch('http://localhost:8765/volume/set', {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ vol: Math.round(nv * 100), mute: nm })
+        }).catch(function () {});
+      }
     } catch (e) {}
   }
 
@@ -453,6 +499,7 @@
   setTimeout(check, 1500);
   setInterval(check, 1500);
   setInterval(pollVolume, 3000);
+  setInterval(syncVolumeToCEC, 5000);
   addEventListener('keydown', handleKey);
   function backgroundFetch() {
     if (!queue.length) fetchQueue();

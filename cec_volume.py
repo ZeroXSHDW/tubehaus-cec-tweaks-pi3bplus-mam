@@ -39,6 +39,15 @@ DEFAULT_KEY_MAP = {
     "0x47": "track_prev",
     "0x44": "play_pause",
     "0x36": "power_off",
+    # Navigation (vendor-specific codes — map via CEC_KEY_MAP if your remote differs)
+    "0x00": "select",
+    "0x01": "up",
+    "0x02": "down",
+    "0x03": "left",
+    "0x04": "right",
+    "0x05": "back",
+    "0x06": "home",
+    "0x07": "info",
 }
 try:
     KEY_MAP = {int(k, 0): v for k, v in json.loads(_KEY_MAP_ENV).items()} if _KEY_MAP_ENV else {}
@@ -48,7 +57,7 @@ KEY_MAP.update({int(k, 0): v for k, v in DEFAULT_KEY_MAP.items() if int(k, 0) no
 
 vol = DEFAULT_VOL
 mute = False
-track = None          # "next" | "prev" | None, returned once by /volume then cleared
+action = None         # "next"|"prev"|"play_pause"|"up"|"down"|"left"|"right"|"select"|"back"|"home"|"info"|None, returned once by /volume then cleared
 power_on = True       # TV power state (optimistic, updated by CEC messages)
 lock = threading.Lock()
 stop = threading.Event()
@@ -117,18 +126,18 @@ def toggle_mute():
         save()
 
 
-def set_track(t):
-    global track
+def set_action(a):
+    global action
     with lock:
-        track = t
+        action = a
 
 
-def pop_track():
-    global track
+def pop_action():
+    global action
     with lock:
-        t = track
-        track = None
-        return t
+        a = action
+        action = None
+        return a
 
 
 def set_power(on):
@@ -170,12 +179,12 @@ class Handler(BaseHTTPRequestHandler):
         return b""
 
     def do_GET(self):
-        global track
+        global action
         path = self.path.split("?", 1)[0]
         if path == "/health":
             with lock:
                 body = json.dumps({"ok": True, "vol": vol, "mute": mute,
-                                   "track": track, "power_on": power_on}).encode()
+                                   "action": action, "power_on": power_on}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self._cors()
@@ -188,9 +197,9 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         with lock:
-            t = track
-            track = None
-            body = json.dumps({"vol": vol, "mute": mute, "track": t,
+            a = action
+            action = None
+            body = json.dumps({"vol": vol, "mute": mute, "action": a,
                                "power_on": power_on}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -220,18 +229,33 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body_out)
             return
-        if path == "/track/next":
-            set_track("next")
+        if path == "/action/next":
+            set_action("next")
             self.send_response(204)
             self._cors()
             self.end_headers()
             return
-        if path == "/track/prev":
-            set_track("prev")
+        if path == "/action/prev":
+            set_action("prev")
             self.send_response(204)
             self._cors()
             self.end_headers()
             return
+        if path == "/action/play_pause":
+            set_action("play_pause")
+            self.send_response(204)
+            self._cors()
+            self.end_headers()
+            return
+        if path.startswith("/action/"):
+            nav = path[len("/action/"):]
+            valid = {"up","down","left","right","select","back","home","info"}
+            if nav in valid:
+                set_action(nav)
+                self.send_response(204)
+                self._cors()
+                self.end_headers()
+                return
         if path == "/power/off":
             set_power(False)
             handle_power_off()
@@ -301,24 +325,25 @@ def parse_traffic(line):
         return
     if operand is None:
         return
-    action = KEY_MAP.get(operand)
-    if action is None:
+    mapped = KEY_MAP.get(operand)
+    if mapped is None:
         debug("unmapped user-control operand 0x%x" % operand)
         return
-    if action == "volume_up":
+    if mapped == "volume_up":
         set_vol(vol + STEP)
-    elif action == "volume_down":
+    elif mapped == "volume_down":
         set_vol(vol - STEP)
-    elif action == "mute_toggle":
+    elif mapped == "mute_toggle":
         toggle_mute()
-    elif action == "track_next":
-        set_track("next")
-    elif action == "track_prev":
-        set_track("prev")
-    elif action == "play_pause":
-        # Exposed as a one-shot action on /volume like track
-        set_track("play_pause")
-    elif HANDLE_POWER and action == "power_off":
+    elif mapped == "track_next":
+        set_action("next")
+    elif mapped == "track_prev":
+        set_action("prev")
+    elif mapped == "play_pause":
+        set_action("play_pause")
+    elif mapped in ("up","down","left","right","select","back","home","info"):
+        set_action(mapped)
+    elif HANDLE_POWER and mapped == "power_off":
         set_power(False)
         handle_power_off()
 

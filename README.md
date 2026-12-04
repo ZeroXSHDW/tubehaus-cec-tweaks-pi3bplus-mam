@@ -18,13 +18,15 @@ This repo contains **all modifications** from upstream TubeHaus (biolend83/tubeh
 |------|-------|-------------|
 | **CEC Volume** | `tubehaus_ext/autoplay.js`, `web/y/player.js`, `cec_volume.py`, `deploy/tubehaus-cec-volume.service` | Sync TV remote volume to TubeHaus settings, persist across videos; CEC daemon + systemd service |
 | **Channel Playlist** | `tubehaus_ext/autoplay.js` | Autoplay across multiple channels (CHANNEL_IDS), cycling through each channel's catalogue |
-| **Universal Remotes** | `cec_volume.py` | Configurable CEC key map (CEC_KEY_MAP), next/prev/play-pause/power control, debug logging of unknown codes |
-| **CEC API** | `cec_volume.py` | POST /volume/set, /track/next, /track/prev, /power/off; GET /volume, /health (with power_on) |
-| **Control Dashboard** | `deploy/config/control-dashboard.html`, `deploy/config/control-server.py` | Web UI for volume, mute, next/prev, power off; serves on :8766 |
+| **Universal Remotes** | `cec_volume.py` | Configurable CEC key map (CEC_KEY_MAP), volume/track/play-pause/navigation/power control, debug logging of unknown codes |
+| **TV Remote Navigation** | `cec_volume.py`, `tubehaus_ext/autoplay.js` | CEC up/down/left/right/select/back/home dispatched as keyboard events to navigate TubeHaus UI |
+| **CEC API** | `cec_volume.py` | POST /volume/set, /action/{next,prev,play_pause,up,down,left,right,select,back,home,info}, /power/off; GET /volume, /health (with action + power_on) |
+| **Control Dashboard** | `deploy/config/control-dashboard.html`, `deploy/config/control-server.py` | Web UI for volume, mute, playback, TV remote navigation, power off; serves on :8766 |
 | **Persistence** | `tubehaus_ext/autoplay.js` | localStorage (survives reboots): queue position, channel index, playback history |
 | **Channel Rotation** | `tubehaus_ext/autoplay.js` | Auto-switch channel after N videos or T minutes (CHANNEL_ROTATE_VIDEOS / CHANNEL_ROTATE_MINUTES) |
 | **Number Shortcuts** | `tubehaus_ext/autoplay.js` | TV remote keys 1-9 jump to a channel; 0 cycles to next channel |
 | **Now Playing OSD** | `tubehaus_ext/autoplay.js` | Volume + now-playing title overlay on screen |
+| **Volume Sync** | `tubehaus_ext/autoplay.js` | Player volume changes synced back to CEC bridge (bidirectional) |
 | **Pi 4 Decode** | `server/tubehaus_server.py`, `docker-compose.yml` | H.264-only (avc1), AAC audio preference — hardware decode only |
 | **Network** | `server/tubehaus_server.py`, `docker-compose.yml` | IPv4-only DNS, public resolvers (1.1.1.1/8.8.8.8/9.9.9.9), DNS retry |
 | **Live Streams** | `server/tubehaus_server.py` | 6 workers, 90 seg buffer, aggressive backfill, faster polling |
@@ -32,7 +34,6 @@ This repo contains **all modifications** from upstream TubeHaus (biolend83/tubeh
 | **Shaka Player** | `web/y/player.js` | 180s buffer, 8 prefetch, 15 retries, codec pref AV1>VP9>H.264 |
 | **Error Recovery** | `web/y/player.js`, `server/tubehaus_server.py` | 4 VOD / 6 live retries, native HLS fallback, 10s segment timeout |
 | **Connections** | `server/tubehaus_server.py` | GVPool 16/host, gv_fetch 5 retries, keep-alive 60s |
-| **Docker** | `docker-compose.yml` | HT_WARP=0, DNS override, local server.py mount |
 | **Device Config** | `deploy/config/` | xinitrc, bash_profile, asoundrc, kiosk_watchdog.sh, tubehaus env + docker-compose examples |
 
 ---
@@ -263,30 +264,44 @@ The extension plays each channel's most-viewed videos first, then cycles to the 
 
 ### Configuring universal TV remotes
 `cec_volume.py` maps CEC remote keys to actions. The default map covers the most common codes:
-- `0x41` Volume Up, `0x42` Volume Down, `0x43` Mute, `0x46` Next track, `0x47` Previous track
+- Volume: `0x41` Volume Up, `0x42` Volume Down, `0x43` Mute
+- Playback: `0x46` Next track, `0x47` Previous track, `0x44` Play/Pause
+- Power: `0x36` Power Off
+- Navigation (vendor-specific — map via CEC_KEY_MAP if your remote differs):
+  `0x00` Select, `0x01` Up, `0x02` Down, `0x03` Left, `0x04` Right,
+  `0x05` Back, `0x06` Home, `0x07` Info
+
+Navigation actions (up/down/left/right/select/back/home/info) are dispatched
+as keyboard events (Arrow keys, Enter, Escape) on the TubeHaus page so any TV
+remote can navigate the TubeHaus UI.
 
 If your remote sends different codes, set `CEC_KEY_MAP` (JSON) in the service environment, e.g.:
 ```ini
 # /etc/default/tubehaus-cec-volume (or Environment= in the unit)
-CEC_KEY_MAP={"0x44":"volume_up","0x45":"volume_down","0x46":"mute_toggle"}
+CEC_KEY_MAP={"0x08":"up","0x09":"down","0x0a":"left","0x0b":"right","0x00":"select"}
 ```
 First, run with `CEC_DEBUG=1` and press each remote button; the journal/log (`/home/user/cec_volume.log`) prints every received TRAFFIC line and any unmapped operand. Add the observed codes to `CEC_KEY_MAP` and restart the service.
 
-`track_next` / `track_prev` advance or go back one video in the channel playlist and are exposed via `http://127.0.0.1:8765/volume` (cleared after each read).
-
-`play_pause` (default CEC code 0x44) toggles play/pause on the current video.
-
 ### CEC API endpoints
-The bridge also accepts POST requests for external control (e.g. from the control dashboard or another device on the LAN):
-- `GET  /volume`          → `{"vol": 60, "mute": false, "track": null, "power_on": true}`
-- `GET  /health`          → `{"ok": true, "vol": 60, "mute": false, "track": null, "power_on": true}`
+The bridge exposes a one-shot `action` field (cleared after each read) plus POST endpoints for external control:
+- `GET  /volume`          → `{"vol": 60, "mute": false, "action": null, "power_on": true}`
+- `GET  /health`          → `{"ok": true, "vol": 60, "mute": false, "action": null, "power_on": true}`
 - `POST /volume/set`      → body `{"vol": 0-100, "mute": true|false}`
-- `POST /track/next`      → skip to next video (204)
-- `POST /track/prev`      → skip to previous video (204)
+- `POST /action/next`     → skip to next video (204)
+- `POST /action/prev`     → skip to previous video (204)
+- `POST /action/play_pause` → toggle play/pause (204)
+- `POST /action/up`       → Arrow Up navigation (204)
+- `POST /action/down`     → Arrow Down navigation (204)
+- `POST /action/left`     → Arrow Left navigation (204)
+- `POST /action/right`    → Arrow Right navigation (204)
+- `POST /action/select`   → Enter / Select (204)
+- `POST /action/back`     → Escape / Back (204)
+- `POST /action/home`     → Navigate to home (204)
+- `POST /action/info`     → Show info OSD (204)
 - `POST /power/off`       → send CEC standby to the TV (204)
 
 ### Control dashboard
-A simple web UI for volume, mute, next/prev, and TV power off:
+A simple web UI for volume, mute, playback next/prev/play-pause, TV remote navigation (up/down/left/right/select/back/home/info), and TV power off:
 ```bash
 # Option A: open deploy/config/control-dashboard.html directly in a browser
 # Option B: serve it on :8766

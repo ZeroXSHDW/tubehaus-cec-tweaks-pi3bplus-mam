@@ -2,6 +2,13 @@
 # Watchdog to ensure chromium kiosk, X11, audio, and CEC volume stay running
 
 LOG_FILE="/home/user/kiosk_watchdog.log"
+CHANNEL_ID="${TUBEHAUS_CHANNEL:-UCtqJjb-miZrlCYrQq4iXfgQ}"
+
+# Rotate log if it exceeds 5MB
+if [ -f "$LOG_FILE" ] && [ "$(stat -c%s "$LOG_FILE" 2>/dev/null || echo 0)" -gt 5242880 ]; then
+    mv "$LOG_FILE" "$LOG_FILE.old"
+    touch "$LOG_FILE"
+fi
 
 log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "$LOG_FILE"
@@ -65,7 +72,7 @@ check_thermal() {
 
 # Function to check if tubehaus is accessible
 check_tubehaus() {
-    curl -s -f -o /dev/null -H "Accept: text/html" http://localhost/channel/UCtqJjb-miZrlCYrQq4iXfgQ --max-time 5
+    curl -s -f -o /dev/null -H "Accept: text/html" "http://localhost/channel/${CHANNEL_ID}" --max-time 5
 }
 
 # Function to check if HDMI audio is playing (card 1 PCM RUNNING)
@@ -174,6 +181,17 @@ if ! check_x11 || ! check_chromium; then
     setup_audio
 fi
 
+# Function to check disk space (warn if free space below threshold GB)
+check_disk_space() {
+    local avail
+    avail=$(df --output=avail /home 2>/dev/null | tail -1 | tr -d '[:space:]')
+    [ -z "$avail" ] && return 0
+    local avail_gb=$((avail / 1024 / 1024))
+    if [ "$avail_gb" -lt "$DISK_WARN_GB" ]; then
+        log "WARNING: Only ${avail_gb}GB free on /home (< ${DISK_WARN_GB}GB threshold)"
+    fi
+}
+
 # Main loop
 CHECK_INTERVAL=5
 AUDIO_FROZEN_THRESHOLD=180   # 3 min of silent audio while Chromium up = frozen
@@ -182,7 +200,9 @@ audio_silent_since=0
 last_check=0
 last_cec_check=0
 last_thermal_check=0
+last_disk_check=0
 cec_failures=0
+DISK_WARN_GB=1
 
 while true; do
     now=$(date +%s)
@@ -247,7 +267,13 @@ while true; do
         check_thermal
         last_thermal_check=$now
     fi
-    
+
+    # Check disk space every 5 minutes
+    if [ $((now - last_disk_check)) -ge 300 ]; then
+        check_disk_space
+        last_disk_check=$now
+    fi
+
     # Check TubeHaus (log only) and re-apply audio periodically
     if [ $((now - last_check)) -ge 30 ]; then
         check_tubehaus || log "TubeHaus not accessible (will recover on its own)"
