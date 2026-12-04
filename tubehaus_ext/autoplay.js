@@ -179,7 +179,14 @@
     qi = ((i % queue.length) + queue.length) % queue.length;
     save();
     prefetchNext();
+    switchInputToPi();
     nav('/watch?v=' + queue[qi].id);
+  }
+
+  function switchInputToPi() {
+    try {
+      fetch('http://localhost:8765/input/switch', { method: 'POST', cache: 'no-store' }).catch(function () {});
+    } catch (e) {}
   }
 
   function goNextChannel() {

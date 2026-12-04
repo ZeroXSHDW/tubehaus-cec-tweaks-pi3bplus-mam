@@ -20,8 +20,11 @@ This repo contains **all modifications** from upstream TubeHaus (biolend83/tubeh
 | **Channel Playlist** | `tubehaus_ext/autoplay.js` | Autoplay across multiple channels (CHANNEL_IDS), cycling through each channel's catalogue |
 | **Universal Remotes** | `cec_volume.py` | Configurable CEC key map (CEC_KEY_MAP), volume/track/play-pause/navigation/power control, debug logging of unknown codes |
 | **TV Remote Navigation** | `cec_volume.py`, `tubehaus_ext/autoplay.js` | CEC up/down/left/right/select/back/home dispatched as keyboard events to navigate TubeHaus UI |
-| **CEC API** | `cec_volume.py` | POST /volume/set, /action/{next,prev,play_pause,up,down,left,right,select,back,home,info}, /power/off; GET /volume, /health (with action + power_on) |
-| **Control Dashboard** | `deploy/config/control-dashboard.html`, `deploy/config/control-server.py` | Web UI for volume, mute, playback, TV remote navigation, power off; serves on :8766 |
+| **TV Auto-Connect** | `deploy/config/cec-auto-connect.sh` | Auto-detect CEC adapter, udev rules, input switching on power-on, systemd override |
+| **Input Switching** | `cec_volume.py`, `tubehaus_ext/autoplay.js` | Switch TV input to Pi on video start and TV power-on (CEC Image View On) |
+| **CEC API** | `cec_volume.py` | POST /volume/set, /action/{next,prev,play_pause,up,down,left,right,select,back,home,info}, /input/switch, /power/off; GET /volume, /health (with action + power_on) |
+| **Control Dashboard** | `deploy/config/control-dashboard.html`, `deploy/config/control-server.py` | Glass-morphism web UI for volume, mute, playback, TV remote navigation, input switch, power off; serves on :8766 |
+| **Glass Theme** | `deploy/config/control-dashboard.html` | Frosted glass backdrop-filter, animated gradient background, translucent cards, neon D-pad |
 | **Persistence** | `tubehaus_ext/autoplay.js` | localStorage (survives reboots): queue position, channel index, playback history |
 | **Channel Rotation** | `tubehaus_ext/autoplay.js` | Auto-switch channel after N videos or T minutes (CHANNEL_ROTATE_VIDEOS / CHANNEL_ROTATE_MINUTES) |
 | **Number Shortcuts** | `tubehaus_ext/autoplay.js` | TV remote keys 1-9 jump to a channel; 0 cycles to next channel |
@@ -52,10 +55,11 @@ tubehaus-cec-tweaks/
 │       ├── xinitrc                # X11 + openbox + Chromium kiosk (DJ ICEK channel)
 │       ├── bash_profile           # startx on tty1 login
 │       ├── asoundrc               # ALSA default = HDMI (card 1)
+│       ├── cec-auto-connect.sh    # Auto-configure CEC for any TV (udev, input switching)
 │       ├── kiosk_watchdog.sh      # Monitors X11, Chromium, audio, CEC, TubeHaus
 │       ├── tubehaus.env.example   # TubeHaus server environment (.env)
 │       ├── tubehaus-docker-compose.example  # TubeHaus docker-compose.yml example
-│       ├── control-dashboard.html # Web UI control dashboard
+│       ├── control-dashboard.html # Glass-morphism web UI control dashboard
 │       └── control-server.py      # Serves dashboard on :8766
 ├── server/
 │   ├── sabr/
@@ -308,6 +312,25 @@ A simple web UI for volume, mute, playback next/prev/play-pause, TV remote navig
 python3 deploy/config/control-server.py
 # then open http://<pi-ip>:8766
 ```
+
+### TV Auto-Connect (any TV provider)
+Run once to auto-detect your CEC adapter, install udev rules, and configure the systemd bridge:
+```bash
+sudo bash deploy/config/cec-auto-connect.sh
+```
+What it does:
+- Detects the CEC adapter (`/dev/cec`, `/dev/cec0`, USB adapters, etc.)
+- Installs udev rules so the `user` can access the CEC device without sudo
+- Adds a systemd override with `CEC_ADAPTER`, `CEC_NAME`, `CEC_HANDLE_POWER=1`, `CEC_DEBUG=1`
+- Restarts the CEC bridge
+
+TV features:
+- **TV remote volume** — Vol+/Vol-/Mute (CEC 0x41/0x42/0x43)
+- **TV remote navigation** — Up/Down/Left/Right/Select/Back/Home (dispatched as keyboard events to navigate the TubeHaus UI)
+- **TV remote play/pause** — Play/Pause (CEC 0x44)
+- **TV power on/off detection** — Image View On / Standby CEC messages update `power_on` in `/volume` and `/health`
+- **Input switching** — When the TV powers on or a video starts, the Pi sends CEC "Image View On" so the TV auto-switches to the Pi's HDMI input
+- **TV standby** — POST `/power/off` sends CEC standby to the TV
 
 ### Channel rotation
 The extension can auto-switch to the next channel after a set number of videos or minutes. Edit `tubehaus_ext/autoplay.js`:

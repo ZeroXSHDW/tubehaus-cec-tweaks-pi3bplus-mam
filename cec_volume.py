@@ -161,6 +161,21 @@ def handle_power_off():
         pass
 
 
+def switch_input_to_pi():
+    # Tell the TV to switch its active source to this Pi (playback device, addr 4).
+    # Image View On (0x90) from addr 4 makes most TVs auto-switch to the Pi's HDMI input.
+    try:
+        p = subprocess.Popen(["cec-client", "-s", "-d", "4", "-o", "TubeHaus"],
+                             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, text=True)
+        try:
+            p.communicate("image view on\n", timeout=3)
+        except Exception:
+            p.kill()
+    except Exception:
+        pass
+
+
 class Handler(BaseHTTPRequestHandler):
     def _cors(self):
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -263,6 +278,12 @@ class Handler(BaseHTTPRequestHandler):
             self._cors()
             self.end_headers()
             return
+        if path == "/input/switch":
+            switch_input_to_pi()
+            self.send_response(204)
+            self._cors()
+            self.end_headers()
+            return
         self.send_response(404)
         self.end_headers()
 
@@ -313,7 +334,8 @@ def parse_traffic(line):
     # Image View On (0x90) / Text View On (0x9d) = TV woke up
     if opcode in (0x90, 0x9d):
         set_power(True)
-        debug("power on (opcode 0x%x)" % opcode)
+        switch_input_to_pi()
+        debug("power on (opcode 0x%x) - switched input to Pi" % opcode)
         return
     # Standby (0x36) = TV went to sleep
     if opcode == 0x36:

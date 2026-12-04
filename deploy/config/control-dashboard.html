@@ -6,47 +6,185 @@
 <title>TubeHaus Kiosk Control</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: system-ui, -apple-system, sans-serif; background: #0a0a0a; color: #eee; padding: 20px; }
-  h1 { margin-bottom: 20px; font-size: 1.5rem; }
-  .card { background: #1a1a1a; border: 1px solid #333; border-radius: 10px; padding: 20px; margin-bottom: 20px; }
-  .card h2 { font-size: 1rem; margin-bottom: 12px; color: #aaa; text-transform: uppercase; letter-spacing: 0.5px; }
-  .status-row { display: flex; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
-  .status-item { background: #222; border: 1px solid #444; border-radius: 6px; padding: 8px 12px; min-width: 100px; text-align: center; }
-  .status-item .label { font-size: 0.75rem; color: #888; }
-  .status-item .value { font-size: 1.1rem; font-weight: 700; margin-top: 2px; }
+
+  /* Animated glass background */
+  body {
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    color: #e8eaed;
+    padding: 24px;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    background:
+      radial-gradient(circle at 20% 30%, rgba(63, 81, 181, 0.18) 0%, transparent 45%),
+      radial-gradient(circle at 80% 70%, rgba(233, 30, 99, 0.15) 0%, transparent 45%),
+      linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #0f172a 100%);
+    background-attachment: fixed;
+    overflow-x: hidden;
+  }
+
+  h1 {
+    margin-bottom: 8px;
+    font-size: 1.75rem;
+    letter-spacing: -0.5px;
+    background: linear-gradient(to right, #fff, #a5b4fc);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 2px 4px rgba(0,0,0,0.4));
+  }
+
+  .subtitle {
+    font-size: 0.85rem;
+    color: #94a3b8;
+    margin-bottom: 30px;
+    font-weight: 400;
+  }
+
+  /* Glass card */
+  .card {
+    background: rgba(255, 255, 255, 0.06);
+    backdrop-filter: blur(16px) saturate(1.4);
+    -webkit-backdrop-filter: blur(16px) saturate(1.4);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 16px;
+    padding: 22px;
+    margin-bottom: 20px;
+    width: 100%;
+    max-width: 640px;
+    box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+    position: relative;
+    overflow: hidden;
+  }
+
+  .card::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    pointer-events: none;
+    border-radius: 16px;
+    padding: 1px;
+    background: linear-gradient(135deg, rgba(255,255,255,0.4), rgba(168, 85, 247, 0.25));
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: destination-out;
+    mask-composite: exclude;
+  }
+
+  .card h2 {
+    font-size: 0.9rem;
+    margin-bottom: 14px;
+    color: #cbd5e1;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* Status row */
+  .status-row { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+  .status-item {
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 10px;
+    padding: 10px 14px;
+    min-width: 110px;
+    text-align: center;
+    flex: 1;
+  }
+  .status-item .label { font-size: 0.72rem; color: #94a3b8; margin-bottom: 4px; }
+  .status-item .value { font-size: 1.15rem; font-weight: 700; margin-top: 2px; }
   .value.ok { color: #4ade80; }
   .value.bad { color: #f87171; }
   .value.warn { color: #fbbf24; }
-  .btn-group { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
-  button { background: #333; border: 1px solid #555; color: #eee; padding: 12px 16px; border-radius: 6px; font-size: 0.95rem; cursor: pointer; transition: all 0.15s; }
-  button:hover { background: #444; border-color: #777; }
-  button:active { background: #222; }
-  button.primary { background: #2563eb; border-color: #3b82f6; }
-  button.primary:hover { background: #3b82f6; }
-  button.danger { background: #dc2626; border-color: #ef4444; }
-  button.danger:hover { background: #ef4444; }
-  button.small { padding: 8px 12px; font-size: 0.85rem; }
-  .vol-group { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
-  input[type=range] { flex: 1; accent-color: #2563eb; }
-  .nav-grid { display: grid; grid-template-columns: repeat(3, 60px); gap: 10px; justify-content: center; margin-top: 8px; }
-  .nav-btn { width: 60px; height: 60px; border-radius: 50%; background: #333; border: 1px solid #555; color: #eee; font-size: 1.5rem; display: flex; align-items: center; justify-content: center; cursor: pointer; }
-  .nav-btn:hover { background: #444; border-color: #777; }
-  .center-btn { width: 60px; height: 60px; border-radius: 50%; background: #2563eb; border: 1px solid #3b82f6; color: #fff; font-size: 1.5rem; display: flex; align-items: center; justify-content: center; cursor: pointer; }
-  .center-btn:hover { background: #3b82f6; }
-  .hint { font-size: 0.8rem; color: #666; margin-top: 6px; }
-  .refresh { font-size: 0.75rem; color: #666; margin-top: 4px; }
-  .nav-row { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+
+  .refresh { font-size: 0.7rem; color: #64748b; margin-top: 4px; }
+
+  /* Buttons */
+  .btn-group { display: grid; gap: 10px; margin-top: 8px; }
+  .btn-grid-5 { grid-template-columns: repeat(5, 1fr); }
+  .btn-grid-4 { grid-template-columns: repeat(4, 1fr); }
+
+  button {
+    background: rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #e2e8f0;
+    padding: 12px 14px;
+    border-radius: 10px;
+    font-size: 0.9rem;
+    cursor: pointer;
+    transition: all 0.18s ease;
+    font-weight: 500;
+  }
+  button:hover {
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.30);
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+  }
+  button:active { transform: translateY(0); background: rgba(255,255,255,0.10); }
+
+  button.primary { background: linear-gradient(135deg, #3b82f6, #2563eb); border-color: #3b82f6; color: #fff; }
+  button.primary:hover { background: linear-gradient(135deg, #60a5fa, #3b82f6); border-color: #60a5fa; }
+  button.danger { background: linear-gradient(135deg, #ef4444, #dc2626); border-color: #ef4444; color: #fff; }
+  button.danger:hover { background: linear-gradient(135deg, #f87171, #ef4444); border-color: #f87171; }
+  button.small { padding: 8px 10px; font-size: 0.82rem; }
+
+  /* Volume slider */
+  .vol-group { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+  input[type=range] { flex: 1; accent-color: #3b82f6; height: 6px; border-radius: 3px; cursor: pointer; }
+  .vol-label { min-width: 44px; font-size: 0.9rem; text-align: right; font-variant-numeric: tabular-nums; }
+
+  /* TV Remote Navigation D-pad */
+  .nav-card h2 { color: #f472b6; }
+  .nav-row { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 8px; }
+  .nav-grid { display: grid; grid-template-columns: repeat(3, 56px); gap: 10px; margin: 8px 0; }
+  .nav-btn {
+    width: 56px; height: 56px; border-radius: 50%;
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.14);
+    color: #e2e8f0;
+    font-size: 1.35rem;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+  }
+  .nav-btn:hover { background: rgba(255,255,255,0.16); border-color: rgba(255,255,255,0.30); transform: scale(1.05); }
+  .center-btn {
+    width: 56px; height: 56px; border-radius: 50%;
+    background: linear-gradient(135deg, #a855f7, #7c3aed);
+    border: 1px solid #a855f7; color: #fff; font-size: 1.35rem;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+  }
+  .center-btn:hover { background: linear-gradient(135deg, #c084fc, #8b5cf6); border-color: #c084fc; transform: scale(1.05); }
+
+  .hint { font-size: 0.75rem; color: #94a3b8; margin-top: 8px; line-height: 1.4; }
+
+  /* Responsive */
+  @media (max-width: 480px) {
+    body { padding: 14px; }
+    .btn-grid-5 { grid-template-columns: repeat(3, 1fr); }
+    .btn-grid-4 { grid-template-columns: repeat(2, 1fr); }
+    .nav-grid { grid-template-columns: repeat(3, 48px); gap: 8px; }
+    .nav-btn { width: 48px; height: 48px; font-size: 1.15rem; }
+    .center-btn { width: 48px; height: 48px; font-size: 1.15rem; }
+  }
 </style>
 </head>
 <body>
 
-<h1>TubeHaus Kiosk Control</h1>
+<h1>TubeHaus Kiosk</h1>
+<div class="subtitle">CEC TV remote control &mdash; glass theme</div>
 
+<!-- Status -->
 <div class="card">
-  <h2>Status</h2>
+  <h2>&#128226; Bridge Status</h2>
   <div class="status-row">
     <div class="status-item">
-      <div class="label">Bridge</div>
+      <div class="label">CEC Bridge</div>
       <div class="value ok" id="bridgeStatus">checking...</div>
     </div>
     <div class="status-item">
@@ -58,7 +196,7 @@
       <div class="value" id="muteValue">--</div>
     </div>
     <div class="status-item">
-      <div class="label">Power</div>
+      <div class="label">TV Power</div>
       <div class="value" id="powerValue">--</div>
     </div>
     <div class="status-item">
@@ -66,59 +204,63 @@
       <div class="value" id="actionValue">—</div>
     </div>
   </div>
-  <div class="refresh" id="refreshTime">--</div>
+  <div class="refresh" id="refreshTime">—</div>
 </div>
 
+<!-- Volume -->
 <div class="card">
-  <h2>Volume</h2>
+  <h2>&#128266; Volume</h2>
   <div class="vol-group">
     <input type="range" id="volSlider" min="0" max="100" step="1">
-    <span id="volSliderVal">--</span>
+    <span class="vol-label" id="volSliderVal">--%</span>
   </div>
-  <div class="btn-group">
+  <div class="btn-group btn-grid-5">
     <button class="small" onclick="setMute(true)">Mute</button>
     <button class="small" onclick="setMute(false)">Unmute</button>
     <button class="small" onclick="setVol(0)">0%</button>
-    <button class="small" onclick="setVol(50)">50%</button>
-    <button class="small" onclick="setVol(100)">100%</button>
+    <button class="small" onclick="setVol(40)">40%</button>
+    <button class="small" onclick="setVol(75)">75%</button>
   </div>
 </div>
 
+<!-- Playback -->
 <div class="card">
-  <h2>Playback</h2>
-  <div class="btn-group">
+  <h2>&#9200; Playback</h2>
+  <div class="btn-group btn-grid-4">
     <button class="primary" onclick="actionNext()">Next Video</button>
     <button class="primary" onclick="actionPrev()">Previous Video</button>
     <button onclick="actionPlayPause()">Play / Pause</button>
-    <button class="danger" onclick="powerOff()">TV Power Off</button>
+    <button class="danger" onclick="powerOff()">TV Standby</button>
+    <button onclick="inputSwitch()">Switch Input to Pi</button>
   </div>
 </div>
 
-<div class="card">
-  <h2>TV Remote Navigation</h2>
+<!-- TV Remote Navigation -->
+<div class="card nav-card">
+  <h2>&#128423; TV Remote Navigation</h2>
   <div class="nav-row">
     <div class="nav-grid">
       <div></div>
-      <button class="nav-btn" onclick="actionUp()">▲</button>
+      <button class="nav-btn" onclick="actionUp()">&#9650;</button>
       <div></div>
     </div>
     <div class="nav-grid">
-      <button class="nav-btn" onclick="actionLeft()">◀</button>
-      <button class="center-btn" onclick="actionSelect()">✓</button>
-      <button class="nav-btn" onclick="actionRight()">▶</button>
+      <button class="nav-btn" onclick="actionLeft()">&#9664;</button>
+      <button class="center-btn" onclick="actionSelect()">&#10003;</button>
+      <button class="nav-btn" onclick="actionRight()">&#9654;</button>
     </div>
     <div class="nav-grid">
       <div></div>
-      <button class="nav-btn" onclick="actionDown()">▼</button>
+      <button class="nav-btn" onclick="actionDown()">&#9660;</button>
       <div></div>
     </div>
   </div>
-  <div class="btn-group">
+  <div class="btn-group btn-grid-3">
     <button class="small" onclick="actionBack()">Back</button>
     <button class="small" onclick="actionHome()">Home</button>
     <button class="small" onclick="actionInfo()">Info</button>
   </div>
-  <p class="hint">TV remote number keys 1-9 jump to a playlist channel; 0 cycles to the next channel.</p>
+  <p class="hint">TV remote number keys 1&ndash;9 jump to a playlist channel; 0 cycles to the next channel.</p>
 </div>
 
 <script>
@@ -128,14 +270,15 @@
   var ignoringSlider = false;
 
   function updateStatus(d) {
-    document.getElementById('bridgeStatus').textContent = d.ok ? 'online' : 'offline';
-    document.getElementById('bridgeStatus').className = 'value ' + (d.ok ? 'ok' : 'bad');
+    var ok = d.ok === true;
+    document.getElementById('bridgeStatus').textContent = ok ? 'online' : 'offline';
+    document.getElementById('bridgeStatus').className = 'value ' + (ok ? 'ok' : 'bad');
     document.getElementById('volValue').textContent = (typeof d.vol === 'number') ? d.vol + '%' : '--';
-    document.getElementById('muteValue').textContent = d.mute ? 'yes' : 'no';
-    document.getElementById('muteValue').className = 'value ' + (d.mute ? 'warn' : 'ok');
-    document.getElementById('powerValue').textContent = d.power_on ? 'on' : 'off';
-    document.getElementById('powerValue').className = 'value ' + (d.power_on ? 'ok' : 'bad');
-    document.getElementById('actionValue').textContent = d.action || '—';
+    document.getElementById('muteValue').textContent = d.mute === true ? 'yes' : 'no';
+    document.getElementById('muteValue').className = 'value ' + (d.mute === true ? 'warn' : 'ok');
+    document.getElementById('powerValue').textContent = d.power_on === true ? 'on' : 'off';
+    document.getElementById('powerValue').className = 'value ' + (d.power_on === true ? 'ok' : 'bad');
+    document.getElementById('actionValue').textContent = d.action ? d.action : '—';
     document.getElementById('refreshTime').textContent = 'Updated ' + new Date().toLocaleTimeString();
     if (!ignoringSlider && typeof d.vol === 'number') {
       volSlider.value = d.vol;
@@ -145,7 +288,7 @@
 
   function fetchStatus() {
     fetch(BASE + '/volume', { cache: 'no-store' })
-      .then(function (r) { return r.json(); })
+      .then(function (r) { return r.ok ? r.json() : {}; })
       .then(updateStatus)
       .catch(function () {
         document.getElementById('bridgeStatus').textContent = 'offline';
@@ -187,6 +330,7 @@
   function actionHome() { api('POST', '/action/home').then(fetchStatus); }
   function actionInfo() { api('POST', '/action/info').then(fetchStatus); }
   function powerOff() { if (confirm('Send CEC standby to TV?')) { api('POST', '/power/off').then(fetchStatus); } }
+  function inputSwitch() { api('POST', '/input/switch').then(fetchStatus); }
 
   volSlider.addEventListener('input', function () {
     volSliderVal.textContent = this.value + '%';
