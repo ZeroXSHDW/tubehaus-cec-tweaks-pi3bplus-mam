@@ -220,9 +220,13 @@ async function fetchFrom(t, n, back, run) {
   run.stream = stream; run.startMs = startMs;
   // YouTube's first word on the token: 1 = taken; anything else = turned down (a new minter for the next fetch)
   let first = true;
+  let tokenFailures = 0;
   stream.on("streamProtectionStatusUpdate", (p) => {
-    if (first) { first = false; if (p.status === 1) m.good = true; }
-    if (p.status !== 1 && !m.good) { run.bad = true; turnedDown(m); stream.abort().catch(() => {}); }
+    if (first) { first = false; if (p.status === 1) { m.good = true; tokenFailures = 0; } }
+    if (p.status !== 1 && !m.good) { 
+      tokenFailures++;
+      if (tokenFailures >= 2) { run.bad = true; turnedDown(m); stream.abort().catch(() => {}); }
+    }
     else if (p.status === 3) { run.bad = true; m.good = false; turnedDown(m); stream.abort().catch(() => {}); }
   });
   stream.on("error", () => {});
@@ -293,23 +297,23 @@ function ensure(t, n) {
   // (a fetch started a little earlier than its byte is still on its way there while it catches up)
   if (r && r.from <= n && n - Math.max(r.head, r.from) < NEAR) return;
   if (r) { r.replaced = true; t.run = null; }   // that fetch ends at its next piece; this one takes over
-  const tries = (back = 0, left = 4) => {
+  const tries = (back = 0, left = 6) => {  // more retry attempts
     const run = { stream: null, from: n, head: n, startMs: 0, bad: false, over: false };
     t.run = run;
     return fetchFrom(t, n, back, run).then(() => {
       // taken over by a newer fetch: that one counts, this one says nothing about the format (#218)
       if (run.replaced || t.dead) return;
       t.fails = run.bad ? t.fails + 1 : 0;
-      if (run.bad) t.retryAt = Date.now() + Math.min(30e3, 1000 * 2 ** (t.fails - 1));
+      if (run.bad) t.retryAt = Date.now() + Math.min(60e3, 1000 * 2 ** (t.fails - 1));  // longer max retry
       if (run.over && left > 0) return tries(back ? back * 3 : 20, left - 1);
-      if (run.bad && t.fails < 6 && !onDisk(t, n)) return new Promise((ok) => setTimeout(ok, t.retryAt - Date.now())).then(() => t.dead || tries(back, left));
-      if (t.fails >= 6) { t.failed = true; log("format", t.vid, t.key, "FAIL: tokens turned down"); wake(t); }
+      if (run.bad && t.fails < 8 && !onDisk(t, n)) return new Promise((ok) => setTimeout(ok, t.retryAt - Date.now())).then(() => t.dead || tries(back, left));  // more retries
+      if (t.fails >= 8) { t.failed = true; log("format", t.vid, t.key, "FAIL: tokens turned down"); wake(t); }
     }).catch((e) => {
       if (t.run === run) t.run = null;
       t.fails++;
-      t.retryAt = Date.now() + Math.min(30e3, 1000 * 2 ** (t.fails - 1));
+      t.retryAt = Date.now() + Math.min(60e3, 1000 * 2 ** (t.fails - 1));  // longer max retry
       log("format", t.vid, t.key, "fetch FAIL", String(e?.message || e).slice(0, 160));
-      if (t.fails >= 6) t.failed = true;
+      if (t.fails >= 8) t.failed = true;
       if (t.fails === 2) sessions.delete(t.vid);   // a fresh watch page answer for the next try
       // the players waiting are told once the pause is over (or now, when the format has failed)
       setTimeout(() => wake(t), t.failed ? 0 : t.retryAt - Date.now());
@@ -369,7 +373,7 @@ async function caption(u, vid) {
   const url = new URL(u);
   if (url.hostname !== "www.youtube.com" || url.pathname !== "/api/timedtext" || !/^[\w-]{11}$/.test(vid)) return new Response("bad address", { status: 400 });
   const ver = sessions.get(vid)?.ver || "2.20261119.01.00";
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 6; i++) {  // more retries
     const m = await getMinter();
     const pot = await m.m.mintAsWebsafeString(vid);
     const r = await fetch(u + "&potc=1&pot=" + encodeURIComponent(pot) + "&c=WEB&cver=" + encodeURIComponent(ver),
@@ -378,6 +382,8 @@ async function caption(u, vid) {
     if (r.ok && body.byteLength > 60) { m.good = true; return new Response(body, { headers: { "Content-Type": r.headers.get("content-type") || "text/plain" } }); }
     if (!r.ok) return new Response("YouTube answered " + r.status, { status: 502 });
     turnedDown(m);
+    // Small delay before retry
+    await new Promise(r => setTimeout(r, 200 * (i + 1)));
   }
   return new Response("captions turned down", { status: 502 });
 }

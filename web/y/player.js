@@ -216,7 +216,7 @@ export class Player {
     // loudness matching (and the equalizer, when it is asked for videos too)
     this.snd = sound(v, "video");
     v.volume = settings.volume >= 0.05 ? settings.volume : 1;
-    v.muted = false;
+    v.muted = settings.muted;
     this.autoMuted = false;
     this.q = (s) => $(s, r);
     // iOS offers no Picture-in-Picture to an app installed on the home screen (webkitSupportsPresentationMode is false there)
@@ -236,19 +236,21 @@ export class Player {
     await this.sp.attach(this.video);
     this.sp.configure({
       streaming: {
-        bufferingGoal: +settings.buffer || (settings.dataSaver ? 30 : 120),
-        rebufferingGoal: 1,
-        segmentPrefetchLimit: 6,
+        bufferingGoal: +settings.buffer || (settings.dataSaver ? 30 : 180),
+        rebufferingGoal: 2,
+        segmentPrefetchLimit: 8,
         maxDisabledTime: 0,
-        bufferBehind: 30,
-        retryParameters: { maxAttempts: 10, baseDelay: 200, backoffFactor: 1.4, fuzzFactor: 0.3, timeout: 30000, stallTimeout: 10000, connectionTimeout: 10000 },
+        bufferBehind: 60,
+        retryParameters: { maxAttempts: 15, baseDelay: 150, backoffFactor: 1.3, fuzzFactor: 0.2, timeout: 45000, stallTimeout: 15000, connectionTimeout: 15000 },
+        lowLatencyMode: false,
       },
       manifest: {
-        retryParameters: { maxAttempts: 5, baseDelay: 500, backoffFactor: 2, timeout: 20000 },
-        hls: { liveSegmentsDelay: 20 },
+        retryParameters: { maxAttempts: 8, baseDelay: 400, backoffFactor: 1.8, timeout: 30000 },
+        hls: { liveSegmentsDelay: 15 },
+        dash: { clockSyncUri: "", ignoreMinBufferTime: true },
       },
       // Never lower the quality on its own. Assume a huge bandwidth so the very first pick is the best quality
-      abr: { enabled: false, defaultBandwidthEstimate: 1e9 },
+      abr: { enabled: false, defaultBandwidthEstimate: 2e9 },
     });
     // prefer the codec this device decodes smoothly in hardware (AV1 / VP9 / H.264)
     try { this.sp.configure("preferredDecodingAttributes", ["smooth", "powerEfficient"]); } catch { }
@@ -357,14 +359,27 @@ export class Player {
     // one quality (the best up to the cap): the device's player would otherwise step down on its own
     const h = this.capHeight();
     v.src = this.keptFile || (this.live ? info.hlsUrl.replace(/^https?:\/\/[^/]+/, "") : `/api/p/hls/${info.videoId}.m3u8?h=${Number.isFinite(h) ? h : 4320}`);
-    try {
-      await new Promise((ok, no) => {
-        const ac = new AbortController();
-        v.addEventListener("loadedmetadata", () => { ac.abort(); ok(); }, { signal: ac.signal });
-        v.addEventListener("error", () => { ac.abort(); no(v.error); }, { signal: ac.signal });
-      });
-    } catch {
-      return false;
+    let retries = 0;
+    const maxRetries = this.live ? 3 : 2;
+    while (retries <= maxRetries) {
+      try {
+        await new Promise((ok, no) => {
+          const ac = new AbortController();
+          v.addEventListener("loadedmetadata", () => { ac.abort(); ok(); }, { signal: ac.signal });
+          v.addEventListener("error", () => { ac.abort(); no(v.error); }, { signal: ac.signal });
+        });
+        break;
+      } catch {
+        retries++;
+        if (retries > maxRetries) return false;
+        // Retry with a slightly lower quality for live streams
+        if (this.live && retries === 1) {
+          const lowerH = Math.min(h, 1080);
+          v.src = this.keptFile || info.hlsUrl.replace(/^https?:\/\/[^/]+/, "") + `?h=${lowerH}`;
+        }
+        await new Promise(r => setTimeout(r, 500 * retries));
+        if (this.info !== info) return false;
+      }
     }
     if (this.info !== info) return false;
     this.nativeOk = true;
@@ -444,11 +459,21 @@ export class Player {
     return [...m.values()].filter((t) => t.height <= SERVER_MAX_H).sort((a, b) => b.height - a.height);
   }
   pickHeight(h) {
-    // same height: 60 fps first -> a codec this device plays smoothly -> codecs that dropped frames last -> higher bitrate
+    // same height: prefer AV1 > VP9 > H.264 (for modern devices), 60 fps first -> a codec this device plays smoothly -> codecs that dropped frames last -> higher bitrate
     const fps = (t) => Math.round(t.frameRate || 0);
+    const codecPref = (t) => {
+      const c = t.videoCodec || "";
+      if (c.startsWith("av01")) return 3;  // AV1 - best compression
+      if (c.startsWith("vp9") || c.startsWith("vp09")) return 2;  // VP9 - good compression
+      if (c.startsWith("avc1")) return 1;  // H.264 - universal compatibility
+      return 0;
+    };
     const ts = this.tracks().filter((t) => t.height === h).sort((a, b) =>
-      fps(b) - fps(a) || (this.badCodec.has(a.videoCodec) - this.badCodec.has(b.videoCodec)) ||
-      (this.smooth.get(b.id) || 0) - (this.smooth.get(a.id) || 0) || b.bandwidth - a.bandwidth);
+      fps(b) - fps(a) ||
+      codecPref(b) - codecPref(a) ||  // prefer modern codecs
+      (this.badCodec.has(a.videoCodec) - this.badCodec.has(b.videoCodec)) ||
+      (this.smooth.get(b.id) || 0) - (this.smooth.get(a.id) || 0) ||
+      b.bandwidth - a.bandwidth);
     return ts[0];
   }
   async rateTracks() {
@@ -510,11 +535,27 @@ export class Player {
     const hs = this.heights().filter((t) => t.height <= cap);
     if (!hs.length) { const all = this.heights(); if (all.length) this.setQuality(all[all.length - 1].height); return; }
     const top = Math.max(...hs.map((t) => Math.round(t.frameRate || 0)));
-    const h = hs.find((t) => Math.round(t.frameRate || 0) >= top - 1).height;
-    this.setQuality(h);
+    // Among the highest frame rate tracks, prefer modern codecs (AV1 > VP9 > H.264)
+    const codecPref = (t) => {
+      const c = t.videoCodec || "";
+      if (c.startsWith("av01")) return 3;
+      if (c.startsWith("vp9") || c.startsWith("vp09")) return 2;
+      if (c.startsWith("avc1")) return 1;
+      return 0;
+    };
+    const candidates = hs.filter((t) => Math.round(t.frameRate || 0) >= top - 1);
+    const best = candidates.sort((a, b) => codecPref(b) - codecPref(a) || b.bandwidth - a.bandwidth)[0];
+    this.setQuality(best.height);
   }
   dropWatch() {
     // When many frames drop (the device struggles with this codec) switch to another codec at the same height and frame rate. The quality stays.
+    const codecPref = (t) => {
+      const c = t.videoCodec || "";
+      if (c.startsWith("av01")) return 3;
+      if (c.startsWith("vp9") || c.startsWith("vp09")) return 2;
+      if (c.startsWith("avc1")) return 1;
+      return 0;
+    };
     clearInterval(this.dropT);
     let last = null, bad = 0, stuck = 0;
     this.dropT = setInterval(() => {
@@ -530,7 +571,9 @@ export class Player {
           const cur = this.curTrack();
           if (cur) {
             this.badCodec.add(cur.videoCodec);
-            const alt = this.tracks().find((t) => t.height === cur.height && t.videoCodec !== cur.videoCodec && !this.badCodec.has(t.videoCodec));
+            // Prefer modern codecs when switching: AV1 > VP9 > H.264
+            const alts = this.tracks().filter((t) => t.height === cur.height && t.videoCodec !== cur.videoCodec && !this.badCodec.has(t.videoCodec));
+            const alt = alts.sort((a, b) => codecPref(b) - codecPref(a) || b.bandwidth - a.bandwidth)[0];
             const lower = this.heights().find((t) => t.height < cur.height);
             if (alt) this.sp.selectVariantTrack(alt, true, 2);
             else if (lower) this.setQuality(lower.height);
@@ -547,7 +590,9 @@ export class Player {
         if (bad >= 2) {
           bad = 0;
           const cur = this.curTrack();
-          const alt = this.tracks().find((t) => t.height === cur.height && Math.round(t.frameRate || 0) === Math.round(cur.frameRate || 0) && t.videoCodec !== cur.videoCodec && !this.badCodec.has(t.videoCodec));
+          // Prefer modern codecs when switching: AV1 > VP9 > H.264
+          const alts = this.tracks().filter((t) => t.height === cur.height && Math.round(t.frameRate || 0) === Math.round(cur.frameRate || 0) && t.videoCodec !== cur.videoCodec && !this.badCodec.has(t.videoCodec));
+          const alt = alts.sort((a, b) => codecPref(b) - codecPref(a) || b.bandwidth - a.bandwidth)[0];
           if (alt) {
             this.badCodec.add(cur.videoCodec);
             this.sp.selectVariantTrack(alt, true, 2);
@@ -895,6 +940,7 @@ export class Player {
     v.addEventListener("durationchange", () => this.drawSegs());
     v.addEventListener("volumechange", () => {
       if (!v.muted && v.volume > 0) settings.volume = v.volume;
+      settings.muted = v.muted;
       if (!v.muted && this.autoMuted) { this.autoMuted = false; this.root.classList.remove("automuted"); }
       this.setIcons();
     });
@@ -1373,14 +1419,25 @@ export class Player {
     // the video URL expired (403) or the connection dropped: reopen once at the same time
     // (a link that expires after an hour of playing may reopen again: the count starts over a minute after the last one)
     if (this.retriedAt && Date.now() - this.retriedAt > 60000) this.retried = 0;
-    if (this.info && this.retried < 2 && (d.code === 1001 || d.code === 1002 || d.code === 3016 || d.category === 3)) {
+    // More retry attempts for better recovery
+    if (this.info && this.retried < 4 && (d.code === 1001 || d.code === 1002 || d.code === 3016 || d.category === 3 || d.code === 3002 || d.code === 3003)) {
+      this.retried++;
+      this.retriedAt = Date.now();
+      const t = this.video.currentTime, info = this.info;
+      // Clear bad codec list on retry to give the codec another chance
+      if (this.retried === 1) this.badCodec.clear();
+      this.on.reload?.(info.videoId, t);
+      return;
+    }
+    if (d.severity === 1) return;   // recoverable errors are handled by Shaka itself
+    // For live streams, try to reload more aggressively
+    if (this.live && this.retried < 6) {
       this.retried++;
       this.retriedAt = Date.now();
       const t = this.video.currentTime, info = this.info;
       this.on.reload?.(info.videoId, t);
       return;
     }
-    if (d.severity === 1) return;   // recoverable errors are handled by Shaka itself
     this.showErr(`${$t("재생 중 문제가 생겼어요 (오류 {0})", d.code || "?")}`, $t("다시 시도"), () => this.on.reload?.(this.info?.videoId, this.video.currentTime));
   }
   showErr(msg, btn, fn) {

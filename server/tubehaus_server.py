@@ -15,10 +15,25 @@ the web app and the apps' server mode read it as they read Invidious) and adds:
 Configuration comes from environment variables - see .env.example.
 Python standard library only; ffmpeg, yt-dlp and whisper.cpp are optional.
 """
-import base64, json, os, re, subprocess, threading, time, urllib.request, urllib.parse, urllib.error
+import base64, json, os, re, socket, subprocess, threading, time, urllib.request, urllib.parse, urllib.error
 import collections, datetime, secrets
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# The kiosk host/container has no IPv6 route: every getaddrinfo that returns an IPv6
+# address first fails with ENETUNREACH before the connection falls back to IPv4. Prefer
+# IPv4 so stream/caption fetches don't pay that failed attempt (and sometimes error out).
+_orig_getaddrinfo = socket.getaddrinfo
+def _ipv4_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+    # One retry on a transient resolver failure (the host router's DNS occasionally times
+    # out ~16 s on googlevideo.com names, freezing the stream). A second attempt after a
+    # short pause clears the vast majority of those blips without a visible stall.
+    try:
+        return _orig_getaddrinfo(host, port, socket.AF_INET, type, proto, flags)
+    except socket.gaierror:
+        time.sleep(0.3)
+        return _orig_getaddrinfo(host, port, socket.AF_INET, type, proto, flags)
+socket.getaddrinfo = _ipv4_getaddrinfo
 
 # glibc gives each thread that allocates its own malloc arena (up to 8 per core) and keeps what is freed in
 # one for that arena's later use: with the many short-lived worker threads here, the server's memory grew
@@ -1378,21 +1393,22 @@ def live_refresher(vid):
 import http.client
 import queue
 
-PULL_KEEP = 60        # segments kept per variant (~1 min, ~40 MB at 1080p)
-PULL_WORKERS = 4
-PULL_IDLE = 30        # stop pulling a variant this long after the player last asked
+PULL_KEEP = 90        # segments kept per variant (~1.5 min, ~60 MB at 1080p)
+PULL_WORKERS = 6
+PULL_IDLE = 60        # stop pulling a variant this long after the player last asked
 
 
 class GVPool:
     """Keep-alive HTTPS connections to googlevideo hosts, through YT_PROXY when set."""
 
-    def __init__(self, per_host=8):
+    def __init__(self, per_host=16):
         self.idle, self.lock, self.per_host = {}, threading.Lock(), per_host
+        self.in_use = set()  # track connections in use
 
-    def get(self, url, timeout=20, hops=3):
+    def get(self, url, timeout=30, hops=5):
         sp = urllib.parse.urlsplit(url)
         host, path = sp.hostname, sp.path + ("?" + sp.query if sp.query else "")
-        for attempt in range(2):
+        for attempt in range(3):
             with self.lock:
                 lst = self.idle.get(host)
                 c = lst.pop() if lst else None
@@ -1412,7 +1428,7 @@ class GVPool:
                 body = r.read()
             except Exception:
                 c.close()
-                if fresh or attempt:
+                if fresh or attempt >= 1:
                     raise
                 continue                      # the pooled connection had gone stale
             if r.will_close:
@@ -1512,11 +1528,17 @@ class LivePull:
                 with self.cond:
                     self.meta.update(found)
                     self.text, self.text_at, self.tmpl, self.last = text, time.time(), segs[-1], last
-                    start = max(self.queued + 1, last - 25)       # first poll: backfill what the player will want
+                    # More aggressive backfill: queue more segments ahead of the player
+                    start = max(self.queued + 1, last - 40)       # first poll: backfill what the player will want
                     for sq in range(start, last + 1):
                         if sq not in self.segs and sq not in self.inflight:
                             self.inflight.add(sq)
                             self.q.put((1, sq))
+                    # Also queue a few segments beyond the current edge for smoother transitions
+                    for sq in range(last + 1, last + 4):
+                        if sq not in self.segs and sq not in self.inflight:
+                            self.inflight.add(sq)
+                            self.q.put((2, sq))  # lower priority for future segments
                     self.queued = max(self.queued, last)
                     for old in [k for k in self.segs if k < last - PULL_KEEP]:
                         del self.segs[old]
@@ -1534,7 +1556,7 @@ class LivePull:
                     except Exception:
                         pass
                     fails = 0
-            time.sleep(max(0.2, 1.0 - (time.time() - t0)))
+            time.sleep(max(0.15, 0.8 - (time.time() - t0)))  # poll slightly faster
         with LIVE_PULL_LOCK:
             if LIVE_PULL.get((self.vid, self.itag)) is self:
                 del LIVE_PULL[(self.vid, self.itag)]
@@ -1553,25 +1575,31 @@ class LivePull:
                     continue                                # duplicate of an urgent re-queue
                 self.fetching.add(sq)
             got = None
-            for attempt in range(5):
+            for attempt in range(8):  # more retry attempts
                 with self.cond:
                     tmpl, last = self.tmpl, self.last
                 if sq < last - PULL_KEEP:
                     break                                   # fell out of the window
                 if sq > last:
-                    time.sleep(0.5)                          # not produced yet
+                    time.sleep(0.3)                          # not produced yet, shorter wait
                     continue
                 try:
-                    st, ctype, body = GV_POOL.get(tmpl.replace("/sq/%d/" % last, "/sq/%d/" % sq, 1), timeout=20)
+                    st, ctype, body = GV_POOL.get(tmpl.replace("/sq/%d/" % last, "/sq/%d/" % sq, 1), timeout=25)
                     if st == 200 and body:
                         got = (ctype or "video/mp2t", body)
                         break
                     if st == 403:
                         live_entry(self.vid, force=True)
+                    elif st == 404:
+                        # Segment not found, might be a temporary gap - wait and retry
+                        pass
+                    elif st >= 500:
+                        # Server error, worth retrying
+                        pass
                 except Exception:
                     pass
                 self.stats["retry"] += 1
-                time.sleep(0.3 * (attempt + 1))
+                time.sleep(0.2 * (attempt + 1))  # faster backoff
             with self.cond:
                 self.inflight.discard(sq)
                 self.fetching.discard(sq)
@@ -1584,6 +1612,12 @@ class LivePull:
                         self.pts[sq] = pts
                 else:
                     self.stats["fail"] += 1
+                    # Re-queue failed segments with higher priority if they're near the current edge
+                    with self.cond:
+                        last = self.last
+                        if last - sq <= 5 and sq not in self.segs:
+                            self.inflight.add(sq)
+                            self.q.put((0, sq))  # highest priority for re-try
                 self.cond.notify_all()
 
     # -- what the HTTP handler calls
@@ -4001,6 +4035,27 @@ def eng_video(vid, hl="", gl="", fast=False):
             for k in sorted(eng_caps, key=lambda k: eng_caps[k][0])[:200]:
                 eng_caps.pop(k, None)
     adaptive = [_fmt(f) for f in sd.get("adaptiveFormats") or [] if f.get("url") and not f.get("isDrc")]
+    # Kiosk (Raspberry Pi 4): only H.264 (avc1) is decoded in hardware; VP9/AV1 are software and
+    # peg every core, which under-volts the Pi and stutters playback. Offer avc1 (video) + audio,
+    # and keep the rest only when a video has no avc1 at all (so playback never runs out of video).
+    _avc = [f for f in adaptive if 'codecs="avc1' in (f.get("type") or "")]
+    if _avc:
+        adaptive = _avc + [f for f in adaptive if (f.get("type") or "").startswith("audio/")]
+    # Kiosk (Pi 4): Opus audio is software-decoded (no HW Opus on VideoCore), which costs
+    # CPU on the 600 MHz under-volted Pi. Prefer AAC (mp4a) per language/role when present,
+    # keep Opus only where there is no AAC, so playback never runs out of audio.
+    _aac = [f for f in adaptive if 'codecs="mp4a' in (f.get("type") or "")]
+    if _aac:
+        _seen = set()
+        _keep = []
+        for f in _aac + [x for x in adaptive if (x.get("type") or "").startswith("audio/")]:
+            _t = _atrack(f)
+            _k = (_t.get("lang") or "", _t.get("kind") or "", bool(_t.get("orig")))
+            if _k in _seen:
+                continue
+            _seen.add(_k)
+            _keep.append(f)
+        adaptive = [f for f in adaptive if not (f.get("type") or "").startswith("audio/")] + _keep
     muxed = [_fmt(f) for f in sd.get("formats") or [] if f.get("url")]
     if client != "WEB_SABR":
         gv_remember(vid, client, adaptive + muxed)
@@ -4808,7 +4863,7 @@ def gv_open(url, rng=None, timeout=60):
 
 _gv_idle = {}                 # host -> [(when, connection)]: kept-open tunnels to googlevideo.com servers
 _gv_lk = threading.Lock()
-GV_KEEP, GV_IDLE_S = 6, 50    # per host; YouTube drops an idle connection after about a minute
+GV_KEEP, GV_IDLE_S = 12, 60    # per host; YouTube drops an idle connection after about a minute
 
 
 def _gv_conn(host, timeout):
@@ -4886,14 +4941,20 @@ def gv_fetch(url, headers, timeout=60):
     if u.scheme != "https" or not host.endswith(".googlevideo.com"):
         return YT.open(urllib.request.Request(url, headers=headers), timeout=timeout)
     path = u.path + ("?" + u.query if u.query else "")
-    for attempt in range(2):
+    for attempt in range(5):  # more retry attempts
         c, reused = _gv_conn(host, timeout)
         try:
             c.request("GET", path, headers=headers)
             r = c.getresponse()
-        except (http.client.HTTPException, OSError):
+        except (http.client.HTTPException, OSError) as ex:
             c.close()
-            if reused and attempt == 0:
+            # A fresh connection that failed name resolution (transient DNS blip on the
+            # host) is worth one more try after a short backoff: without this the player
+            # sees a 502 and freezes until its own stall watchdog skips the video.
+            if not reused and isinstance(ex, socket.gaierror) and attempt < 3:
+                time.sleep(0.3 * (attempt + 1))
+                continue
+            if reused and attempt < 2:
                 continue
             raise
         if 300 <= r.status < 400:
@@ -4902,6 +4963,13 @@ def gv_fetch(url, headers, timeout=60):
         resp = _GvResp(url, host, c, r)
         if r.status >= 400:
             body = resp.read()
+            # For 403/404, don't retry - the segment is genuinely gone
+            if r.status in (403, 404):
+                raise urllib.error.HTTPError(url, r.status, r.reason, r.headers, __import__("io").BytesIO(body))
+            # For other errors, retry
+            if attempt < 3:
+                time.sleep(0.2 * (attempt + 1))
+                continue
             raise urllib.error.HTTPError(url, r.status, r.reason, r.headers, __import__("io").BytesIO(body))
         return resp
     raise OSError("no connection")
@@ -8226,6 +8294,11 @@ class H(BaseHTTPRequestHandler):
                 continue
             if want is None or sent >= want or resumes >= 8:
                 break
+            # A 0-byte cut means the edge node accepted but never sent a byte — resuming
+            # the same dead URL just wastes 8×10 s. Give up after 2 tries so the kiosk
+            # skips to the next video quickly instead of freezing.
+            if sent == 0 and resumes >= 1:
+                break
             resumes += 1
             r2 = urllib.request.Request(req.full_url, method="GET")
             for k, v in req.header_items():
@@ -8233,7 +8306,7 @@ class H(BaseHTTPRequestHandler):
                     r2.add_header(k, v)
             r2.add_header("Range", "bytes=%d-" % sent)
             try:
-                resp = gv_fetch(r2.full_url, dict(r2.header_items()), 120)
+                resp = gv_fetch(r2.full_url, dict(r2.header_items()), 30)
             except Exception as ex:
                 log("stream", "resume FAIL %dB %s" % (sent, repr(ex)[:60]), t0)
                 if isinstance(ex, urllib.error.HTTPError) and ex.code == 403:
@@ -8278,8 +8351,14 @@ class H(BaseHTTPRequestHandler):
             h["Range"] = self.headers["Range"]
         req = urllib.request.Request(url, headers=h)
         t0 = time.time()
+        _itag = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("itag") or ["?"])[0]
+        log("stream", "itag %s" % _itag, every=300)   # which quality the player is fetching (throttled)
         try:
-            r = gv_fetch(url, h, 60)
+            # 10 s (not 60/20): a dead googlevideo connection (accepts but never sends)
+            # is detected in 10 s so the resume below (or the kiosk's stall-skip) kicks
+            # in fast. A real segment starts sending within 1-2 s, so 10 s is ample and
+            # halves the visible pause vs a 20 s timeout.
+            r = gv_fetch(url, h, 10)
         except urllib.error.HTTPError as e:
             log("stream", "%d %s" % (e.code, url.split("?")[0][:60]), t0)
             if e.code == 403:
