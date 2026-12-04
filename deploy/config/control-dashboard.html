@@ -335,10 +335,11 @@
 <!-- System -->
 <div class="card">
   <h2>&#128187; System</h2>
-  <div class="btn-group btn-grid-3" style="margin-top: 10px">
+  <div class="btn-group btn-grid-4" style="margin-top: 10px">
     <button class="small" onclick="restartCecBridge()">Restart CEC Bridge</button>
     <button class="small" onclick="restartKiosk()">Restart Kiosk</button>
     <button class="small" onclick="checkTubehaus()">Check TubeHaus</button>
+    <button class="small" onclick="shutdownPi()">Shut Down Pi</button>
   </div>
   <div style="margin-top: 8px">
     <div id="systemStatus" style="font-size:0.8rem;color:#94a3b8"></div>
@@ -770,6 +771,20 @@
       })
       .catch(function () {
         status.textContent = 'TubeHaus not reachable.';
+      });
+  }
+
+  function shutdownPi() {
+    if (!confirm('Shut down the Raspberry Pi now? This will power off the device.')) return;
+    if (!confirm('Are you absolutely sure? This cannot be undone remotely.')) return;
+    var status = document.getElementById('systemStatus');
+    status.textContent = 'Shutting down Pi...';
+    api('POST', '/action/shutdown_pi')
+      .then(function () {
+        status.textContent = 'Shutdown requested. Pi will power off shortly.';
+      })
+      .catch(function () {
+        status.textContent = 'Failed to shut down Pi.';
       });
   }
 

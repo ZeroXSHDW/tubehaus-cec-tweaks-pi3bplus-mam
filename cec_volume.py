@@ -602,6 +602,17 @@ class Handler(BaseHTTPRequestHandler):
             self._cors()
             self.end_headers()
             return
+        if path == "/action/shutdown_pi":
+            import subprocess
+            try:
+                # Requires sudoers: user ALL=(ALL) NOPASSWD: /sbin/poweroff
+                subprocess.run(["sudo", "/sbin/poweroff"], capture_output=True, timeout=5)
+            except Exception:
+                pass
+            self.send_response(204)
+            self._cors()
+            self.end_headers()
+            return
         if path == "/input/switch":
             switch_input_to_pi()
             self.send_response(204)
