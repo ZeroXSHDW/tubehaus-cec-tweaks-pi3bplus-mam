@@ -3,18 +3,24 @@
 
 {$TUBEHAUS_SITE}
 
+# Compression for smaller transfers
+encode zstd gzip
+
+# Cache static assets aggressively
+route /y/* {
+    file_server {
+        root /srv/web
+        header Cache-Control "public, max-age=86400, immutable"
+    }
+}
+
 # Reverse proxy to the TubeHaus server (health at /api/p/health)
 reverse_proxy tubehaus:3010 {
     header_up X-Forwarded-For {http.request.remote.host}
     header_up X-Forwarded-Proto {http.request.scheme}
     header_up Host {http.request.host}
-}
-
-# Serve the TubeHaus web assets (/y/player.js, /y/util.js, etc.) from the volume
-route /y/* {
-    file_server {
-        root /srv/web
-    }
+    # No caching on dynamic API responses
+    header_down Cache-Control "no-store"
 }
 
 # Basic auth (only active when TUBEHAUS_AUTH=basic; set via env in docker-compose)

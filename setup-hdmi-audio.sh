@@ -10,9 +10,10 @@ echo "ALSA cards:"
 aplay -l 2>/dev/null || true
 
 # Find the default ALSA PCM card dynamically (prefer RUNNING state, fall back to any card, then card 1)
+# Checks ALL PCM playback subdevices across ALL cards, not just pcm0p/sub0.
 find_default_pcm_card() {
     local card state best=""
-    for card in /proc/asound/card*/pcm0p/sub0/status; do
+    for card in /proc/asound/card*/pcm*/sub*/status; do
         [ -f "$card" ] || continue
         state=$(grep -o "^state: [A-Z]*" "$card" 2>/dev/null)
         if [ "$state" = "state: RUNNING" ]; then

@@ -278,6 +278,8 @@ restart_session() {
     pkill -f "chromium.*kiosk" 2>/dev/null
     pkill -f "X.*:0" 2>/dev/null
     sleep 2
+    # Reset cached ALSA card so it re-detects after restart
+    CACHED_ALSA_CARD=""
     start_kiosk
     sleep 8
     setup_audio
@@ -343,9 +345,9 @@ check_disk_space() {
 
 # Main loop
 CHECK_INTERVAL=5
-AUDIO_FROZEN_THRESHOLD=180   # 3 min of silent audio while Chromium up = frozen
-VIDEO_FROZEN_THRESHOLD=300   # 5 min of same video without progress = frozen
-CEC_CHECK_INTERVAL=60        # Check CEC bridge every 60s
+AUDIO_FROZEN_THRESHOLD=120   # 2 min of silent audio while Chromium up = frozen
+VIDEO_FROZEN_THRESHOLD=90    # 90 s of same video without progress = frozen
+CEC_CHECK_INTERVAL=30        # Check CEC bridge every 30s
 audio_silent_since=0
 video_frozen_since=0
 last_np_id=""
@@ -360,6 +362,10 @@ last_network_check=0
 cec_failures=0
 network_failures=0
 DISK_WARN_GB=1
+# Track when CEC bridge last restarted, to avoid volume=0 stale loop.
+# Initialize to now so the grace period applies on the first check too.
+cec_bridge_restarted_at=$now
+CEC_VOLUME_GRACE_SECONDS=15   # grace period after bridge restart before stale-volume check
 
 while true; do
     now=$(date +%s)
@@ -410,13 +416,22 @@ while true; do
             if [ $cec_failures -ge 3 ]; then
                 restart_cec_bridge
                 cec_failures=0
+                cec_bridge_restarted_at=$now
+                log "CEC bridge restarted at $now; volume sanity check gated for ${CEC_VOLUME_GRACE_SECONDS}s"
             fi
         else
             cec_failures=0
-            # Verify volume is sane when audio playing
+            # Verify volume is sane when audio playing, but only after grace period
+            # following a bridge restart (extension needs time to sync volume back)
             if ! check_cec_volume_sane; then
-                log "CEC volume appears stale, restarting bridge..."
-                restart_cec_bridge
+                local grace_elapsed=$((now - cec_bridge_restarted_at))
+                if [ $cec_bridge_restarted_at -eq 0 ] || [ $grace_elapsed -ge $CEC_VOLUME_GRACE_SECONDS ]; then
+                    log "CEC volume appears stale, restarting bridge..."
+                    restart_cec_bridge
+                    cec_bridge_restarted_at=$now
+                else
+                    log "CEC volume stale but within grace period (${grace_elapsed}s/${CEC_VOLUME_GRACE_SECONDS}s), skipping restart"
+                fi
             else
                 vol=$(get_cec_volume | awk '{print $1}')
                 mute=$(get_cec_volume | awk '{print $2}')
@@ -457,10 +472,13 @@ while true; do
     # Check Chromium is not frozen (stuck in D state)
     check_chromium_unresponsive
 
-    # Check TubeHaus (log only) and re-apply audio periodically
+    # Check TubeHaus (log only) and re-apply audio only if audio is not playing
+    # (setup_audio every 30s caused ALSA card flapping; only re-apply on actual failure)
     if [ $((now - last_check)) -ge 30 ]; then
         check_tubehaus || log "TubeHaus not accessible (will recover on its own)"
-        setup_audio
+        if ! check_audio_playing; then
+            setup_audio
+        fi
         last_check=$now
     fi
     

@@ -666,7 +666,10 @@ def serve():
             server.server_activate()
             log("cec volume bridge on :%d vol=%d mute=%s power_on=%s" % (PORT, vol, mute, power_on))
             while not stop.is_set():
-                server.handle_request()
+                try:
+                    server.handle_request()
+                except Exception as e:
+                    log("cec bridge request error: %s" % e)
             server.server_close()
             return
         except OSError as e:

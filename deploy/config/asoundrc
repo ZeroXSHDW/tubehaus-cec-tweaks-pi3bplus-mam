@@ -6,13 +6,14 @@
 #
 # The live ~/.asoundrc on your kiosk is generated at boot by setup-hdmi-audio.sh
 # and points to the detected HDMI card (e.g. hw:1,0 on Pi 4, hw:0,0 on some Pi 5s).
+# The @ALSA_CARD@ placeholder is replaced by setup-hdmi-audio.sh at runtime.
 
 pcm.!default {
     type plug
-    slave.pcm "hw:1,0"
+    slave.pcm "hw:@ALSA_CARD@,0"
 }
 
 ctl.!default {
     type hw
-    card 1
+    card @ALSA_CARD@
 }

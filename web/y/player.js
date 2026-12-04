@@ -939,7 +939,7 @@ export class Player {
     v.addEventListener("loadeddata", () => r.classList.remove("poster"));
     v.addEventListener("durationchange", () => this.drawSegs());
     v.addEventListener("volumechange", () => {
-      if (!v.muted && v.volume > 0) settings.volume = v.volume;
+      if (v.volume > 0) settings.volume = v.volume;
       settings.muted = v.muted;
       if (!v.muted && this.autoMuted) { this.autoMuted = false; this.root.classList.remove("automuted"); }
       this.setIcons();
