@@ -373,6 +373,62 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if path == "/kiosk/health":
+            import subprocess
+            health = {"ok": True, "checks": {}}
+            # Chromium running?
+            try:
+                r = subprocess.run(["pgrep", "-f", "chromium.*kiosk"], capture_output=True, text=True, timeout=3)
+                health["checks"]["chromium"] = r.returncode == 0
+            except Exception:
+                health["checks"]["chromium"] = False
+            # Audio PCM running?
+            try:
+                pcm_state = "closed"
+                for card in sorted(__import__("glob").glob("/proc/asound/card*/pcm0p/sub0/status")):
+                    try:
+                        with open(card) as f:
+                            for line in f:
+                                if line.startswith("state:"):
+                                    pcm_state = line.split(":")[1].strip()
+                                    break
+                    except Exception:
+                        pass
+                    if pcm_state == "RUNNING":
+                        break
+                health["checks"]["audio_pcm"] = pcm_state in ("RUNNING", "XRUN")
+                health["checks"]["audio_pcm_state"] = pcm_state
+            except Exception:
+                health["checks"]["audio_pcm"] = False
+            # Disk space
+            try:
+                st = subprocess.run(["df", "-h", "/home/user"], capture_output=True, text=True, timeout=3)
+                lines = st.stdout.strip().split("\n")
+                if len(lines) >= 2:
+                    parts = lines[1].split()
+                    health["checks"]["disk_avail"] = parts[3] if len(parts) > 3 else "unknown"
+                    health["checks"]["disk_use_pct"] = parts[4] if len(parts) > 4 else "unknown"
+            except Exception:
+                health["checks"]["disk_avail"] = "unknown"
+            # Temperature
+            try:
+                with open("/sys/class/thermal/thermal_zone0/temp") as f:
+                    temp_mc = int(f.read().strip())
+                    health["checks"]["temp_c"] = temp_mc / 1000
+                    health["checks"]["temp_warn"] = temp_mc / 1000 > 70
+                    health["checks"]["temp_throttle"] = temp_mc / 1000 > 75
+            except Exception:
+                health["checks"]["temp_c"] = None
+            # Overall: chromium and audio must be healthy
+            health["ok"] = health["checks"].get("chromium", False) and health["checks"].get("audio_pcm", False)
+            body = json.dumps(health).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self._cors()
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path != "/volume":
             self.send_response(404)
             self.end_headers()
@@ -481,6 +537,22 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(204)
             else:
                 self.send_response(400)
+            self._cors()
+            self.end_headers()
+            return
+        if path == "/action/refresh_queue":
+            with lock:
+                settings["refresh_queue"] = True
+                save()
+            self.send_response(204)
+            self._cors()
+            self.end_headers()
+            return
+        if path == "/action/clear_history":
+            with lock:
+                settings["clear_history"] = True
+                save()
+            self.send_response(204)
             self._cors()
             self.end_headers()
             return

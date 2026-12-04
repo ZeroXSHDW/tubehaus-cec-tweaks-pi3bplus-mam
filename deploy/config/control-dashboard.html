@@ -301,6 +301,18 @@
   </div>
 </div>
 
+<!-- Queue & History -->
+<div class="card">
+  <h2>&#9664; Queue &amp; History</h2>
+  <div class="btn-group btn-grid-2" style="margin-top: 10px">
+    <button class="small" onclick="refreshQueue()">Refresh Queue</button>
+    <button class="small" onclick="clearHistory()">Clear History</button>
+  </div>
+  <div style="margin-top: 8px">
+    <div id="queueHistoryStatus" style="font-size:0.8rem;color:#94a3b8"></div>
+  </div>
+</div>
+
 <!-- Sleep Timer -->
 <div class="card">
   <h2>&#9200; Sleep Timer</h2>
@@ -621,6 +633,32 @@
       }
     };
     reader.readAsText(file);
+  }
+
+  function refreshQueue() {
+    var status = document.getElementById('queueHistoryStatus');
+    status.textContent = 'Refreshing queue...';
+    api('POST', '/action/refresh_queue')
+      .then(function () {
+        status.textContent = 'Queue refreshed.';
+        setTimeout(function () { status.textContent = ''; }, 3000);
+      })
+      .catch(function () {
+        status.textContent = 'Failed to refresh queue.';
+      });
+  }
+
+  function clearHistory() {
+    var status = document.getElementById('queueHistoryStatus');
+    status.textContent = 'Clearing history...';
+    api('POST', '/action/clear_history')
+      .then(function () {
+        status.textContent = 'History cleared.';
+        setTimeout(function () { status.textContent = ''; }, 3000);
+      })
+      .catch(function () {
+        status.textContent = 'Failed to clear history.';
+      });
   }
 </script>
 

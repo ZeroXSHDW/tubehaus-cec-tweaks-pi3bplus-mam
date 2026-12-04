@@ -277,16 +277,6 @@
     save();
   }
 
-  function checkAutoStandby() {
-    if (AUTO_STANDBY_MINUTES <= 0) return;
-    var idle = Date.now() - lastRemoteActivity;
-    if (idle >= AUTO_STANDBY_MINUTES * 60000) {
-      try {
-        fetch('http://localhost:8765/power/off', { method: 'POST', cache: 'no-store' }).catch(function () {});
-      } catch (e) {}
-    }
-  }
-
   function pollVolume() {
     try {
       fetch('http://localhost:8765/volume', { cache: 'no-store' })
@@ -315,7 +305,6 @@
             else if (ac === "home") { nav("/"); }
             else if (ac === "info") { showOSD("Info", ""); }
           }
-          checkAutoStandby();
         })
         .catch(function () {});
     } catch (e) {}
@@ -380,7 +369,12 @@
             id: np.id,
             title: np.title,
             channel: np.channel,
-            startedAt: np.startedAt
+            startedAt: np.startedAt,
+            currentTime: np.currentTime,
+            duration: np.duration,
+            paused: np.paused,
+            muted: np.muted,
+            volume: np.volume
           })
         }).catch(function () {});
       }
@@ -511,6 +505,28 @@
             save();
             goIndex(0);
           }
+        }
+        if (s.refresh_queue === true) {
+          queue = [];
+          qi = 0;
+          save();
+          fetchQueue(function () { setTimeout(check, 1000); });
+          fetch('http://localhost:8765/settings', {
+            method: 'POST',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ refresh_queue: false })
+          }).catch(function () {});
+        }
+        if (s.clear_history === true) {
+          history = [];
+          save();
+          fetch('http://localhost:8765/settings', {
+            method: 'POST',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ clear_history: false })
+          }).catch(function () {});
         }
       })
       .catch(function () {});
