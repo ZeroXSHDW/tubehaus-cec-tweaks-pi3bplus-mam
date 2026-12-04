@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 # CEC volume bridge for the TubeHaus kiosk.
-# Listens to the TV remote's volume keys over HDMI-CEC (the Pi advertises as an
-# Audio System, logical address 5) and exposes the resulting software volume at
+# Listens to the TV remote's keys over HDMI-CEC (the Pi advertises as an Audio
+# System, logical address 5) and exposes software volume at
 # http://127.0.0.1:PORT/volume for the autoplay extension to apply to the <video>.
 #
-# Upgraded: cec-client reconnect with backoff, graceful SIGTERM/SIGINT, a /health
-# endpoint, env overrides (port, step, default volume, state file, log file, name),
-# and logging to both stdout and a log file. The /volume endpoint and CEC frame
-# parsing are unchanged, so autoplay.js (3s poll) and the watchdog keep working.
+# Universal remote support:
+#  - CEC_KEY_MAP (JSON) maps a CEC operand (hex) to an action:
+#      volume_up, volume_down, mute_toggle, track_next, track_prev
+#  - Defaults cover the most common User Control Pressed codes (0x41/0x42/0x43
+#    volume, 0x46/0x47 next/prev track). Remotes that differ can be mapped via
+#    CEC_KEY_MAP without editing code.
+#  - CEC_DEBUG=1 logs every received TRAFFIC line so a user can read their
+#    remote's codes off the journal/log and add them to CEC_KEY_MAP.
+#  - track_next/track_prev are returned by /volume until the extension reads
+#    them (cleared after each read), letting any remote skip between videos.
 import json, os, signal, socket, subprocess, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -18,9 +24,25 @@ STEP = int(os.environ.get("CEC_STEP", "5"))
 CEC_NAME = os.environ.get("CEC_NAME", "TubeHaus")
 LOG_FILE = os.environ.get("CEC_LOG_FILE", "/home/user/cec_volume.log")
 HANDLE_POWER = os.environ.get("CEC_HANDLE_POWER", "0") == "1"
+CEC_DEBUG = os.environ.get("CEC_DEBUG", "0") == "1"
+
+_KEY_MAP_ENV = os.environ.get("CEC_KEY_MAP", "")
+DEFAULT_KEY_MAP = {
+    "0x41": "volume_up",
+    "0x42": "volume_down",
+    "0x43": "mute_toggle",
+    "0x46": "track_next",
+    "0x47": "track_prev",
+}
+try:
+    KEY_MAP = {int(k, 0): v for k, v in json.loads(_KEY_MAP_ENV).items()} if _KEY_MAP_ENV else {}
+except (ValueError, TypeError):
+    KEY_MAP = {}
+KEY_MAP.update({int(k, 0): v for k, v in DEFAULT_KEY_MAP.items() if int(k, 0) not in KEY_MAP})
 
 vol = DEFAULT_VOL
 mute = False
+track = None          # "next" | "prev" | None, returned once by /volume then cleared
 lock = threading.Lock()
 stop = threading.Event()
 
@@ -35,6 +57,11 @@ def log(msg):
                 f.flush()
         except Exception:
             pass
+
+
+def debug(msg):
+    if CEC_DEBUG:
+        log(msg)
 
 
 def load():
@@ -72,9 +99,21 @@ def toggle_mute():
         save()
 
 
+def set_track(t):
+    global track
+    with lock:
+        track = t
+
+
+def pop_track():
+    global track
+    with lock:
+        t = track
+        track = None
+        return t
+
+
 def handle_power(pressed):
-    # Optional: honour TV power keys so the kiosk can sleep/wake with the remote.
-    # Disabled by default (CEC_HANDLE_POWER=1) so behaviour matches the previous bridge.
     if not HANDLE_POWER:
         return
     try:
@@ -113,8 +152,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(404)
             self.end_headers()
             return
+        global track
         with lock:
-            body = json.dumps({"vol": vol, "mute": mute}).encode()
+            t = track
+            track = None
+            body = json.dumps({"vol": vol, "mute": mute, "track": t}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self._cors()
@@ -142,7 +184,7 @@ def serve():
             server.server_close()
             return
         except OSError as e:
-            if e.errno == 98 and attempt < 9:  # Address already in use
+            if e.errno == 98 and attempt < 9:
                 time.sleep(0.5)
                 continue
             raise
@@ -150,6 +192,7 @@ def serve():
 
 def parse_traffic(line):
     # Received frame: "TRAFFIC: [..] >> 05:44:41"  (addr:opcode:operand...)
+    debug("traffic: " + line.strip())
     if ">>" not in line:
         return
     payload = line.split(">>", 1)[1].strip()
@@ -165,15 +208,27 @@ def parse_traffic(line):
     dest = addr & 0x0F
     if dest not in (0x05, 0x0F):  # audio system or broadcast
         return
-    if opcode == 0x44:  # User Control Pressed
-        if operand == 0x41:      # Volume Up
-            set_vol(vol + STEP)
-        elif operand == 0x42:    # Volume Down
-            set_vol(vol - STEP)
-        elif operand == 0x43:    # Mute
-            toggle_mute()
-        elif HANDLE_POWER and operand == 0x36:  # Power Off Function
-            handle_power(False)
+    if opcode != 0x44:  # User Control Pressed
+        debug("ignored opcode 0x%x operand 0x%s" % (opcode, hex(operand) if operand is not None else None))
+        return
+    if operand is None:
+        return
+    action = KEY_MAP.get(operand)
+    if action is None:
+        debug("unmapped user-control operand 0x%x" % operand)
+        return
+    if action == "volume_up":
+        set_vol(vol + STEP)
+    elif action == "volume_down":
+        set_vol(vol - STEP)
+    elif action == "mute_toggle":
+        toggle_mute()
+    elif action == "track_next":
+        set_track("next")
+    elif action == "track_prev":
+        set_track("prev")
+    elif HANDLE_POWER and action == "power_off":
+        handle_power(False)
 
 
 def cec_client_cmd():

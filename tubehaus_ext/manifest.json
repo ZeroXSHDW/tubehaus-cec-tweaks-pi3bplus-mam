@@ -1,12 +1,16 @@
 {
   "manifest_version": 3,
   "name": "TubeHaus AutoPlay",
-  "version": "1.0.0",
-  "description": "Continuously auto-play videos on the TubeHaus kiosk channel",
+  "version": "1.1.0",
+  "description": "Continuously auto-play videos across a playlist of TubeHaus channels with CEC remote volume/track control.",
   "content_scripts": [
     {
-      "matches": ["http://localhost/*"],
-      "js": ["autoplay.js"],
+      "matches": [
+        "http://localhost/*"
+      ],
+      "js": [
+        "autoplay.js"
+      ],
       "run_at": "document_idle",
       "all_frames": false
     }

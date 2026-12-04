@@ -17,6 +17,8 @@ This repo contains **all modifications** from upstream TubeHaus (biolend83/tubeh
 | Area | Files | Key Changes |
 |------|-------|-------------|
 | **CEC Volume** | `tubehaus_ext/autoplay.js`, `web/y/player.js`, `cec_volume.py`, `deploy/tubehaus-cec-volume.service` | Sync TV remote volume to TubeHaus settings, persist across videos; CEC daemon + systemd service |
+| **Channel Playlist** | `tubehaus_ext/autoplay.js` | Autoplay across multiple channels (CHANNEL_IDS), cycling through each channel's catalogue |
+| **Universal Remotes** | `cec_volume.py` | Configurable CEC key map (CEC_KEY_MAP), next/prev track control, debug logging of unknown codes |
 | **Pi 4 Decode** | `server/tubehaus_server.py`, `docker-compose.yml` | H.264-only (avc1), AAC audio preference — hardware decode only |
 | **Network** | `server/tubehaus_server.py`, `docker-compose.yml` | IPv4-only DNS, public resolvers (1.1.1.1/8.8.8.8/9.9.9.9), DNS retry |
 | **Live Streams** | `server/tubehaus_server.py` | 6 workers, 90 seg buffer, aggressive backfill, faster polling |
@@ -43,7 +45,7 @@ tubehaus-cec-tweaks/
 │   │   └── sabr.mjs               # SABR token handling, retries, captions
 │   └── tubehaus_server.py         # IPv4 DNS, live pull, GVPool, H.264 filter, error recovery
 ├── tubehaus_ext/
-│   ├── autoplay.js                # CEC volume bridge -> yt.settings sync
+│   ├── autoplay.js                # Multi-channel autoplay + CEC volume/track -> yt.settings sync
 │   └── manifest.json              # Chrome extension manifest (v3)
 └── web/
     └── y/
@@ -54,26 +56,34 @@ tubehaus-cec-tweaks/
 
 ## Detailed Changes
 
-### 1. CEC Volume Control (`tubehaus_ext/autoplay.js`, `web/y/player.js`)
+### 1. CEC Volume Control (`tubehaus_ext/autoplay.js`, `web/y/player.js`, `cec_volume.py`)
 
-**Problem:** Toshiba TV remote (HDMI-CEC) volume keys worked via `cec_volume.py:8765` but didn't persist across video transitions.
+**Problem:** Toshiba TV remote (HDMI-CEC) volume keys worked via `cec_volume.py:8765` but didn't persist across video transitions, and the bridge only handled one channel.
 
 **Root cause:** 
 - `autoplay.js` applied CEC volume to `<video>` only, never wrote to `localStorage['yt.settings']`
 - `player.js` hardcoded `v.muted = false` on init
 - `player.js` only saved `settings.volume` when not muted
+- `autoplay.js` was hardcoded to a single channel ID
+- `cec_volume.py` only understood Toshiba-style volume keys and exited on `cec-client` failure
 
 **Fixes:**
-- `autoplay.js`: Added `syncVolumeToSettings(vol, muted)` — called on every 3s poll
-- `player.js:219`: `v.muted = settings.muted` (reads persisted mute)
-- `player.js:943`: `settings.muted = v.muted` (persists on every volumechange)
+- `autoplay.js`: Added `syncVolumeToSettings(vol, muted)` — called on every 3s poll; `player.js:219` reads persisted mute on init; `player.js:943` persists on every `volumechange`
+- `autoplay.js`: Now supports a **playlist of channels** via `CHANNEL_IDS` (array). Plays each channel's catalogue (most-viewed first) then cycles to the next channel, looping. Channel index and per-channel queue persist in `sessionStorage` across reloads.
+- `cec_volume.py`: Rewritten for **universal TV remotes**:
+  - `CEC_KEY_MAP` (JSON) maps any CEC operand (hex) to `volume_up`/`volume_down`/`mute_toggle`/`track_next`/`track_prev`
+  - Defaults cover common codes (0x41/0x42/0x43 volume, 0x46/0x47 next/prev track)
+  - `CEC_DEBUG=1` logs every received TRAFFIC line so you can read your remote's codes from the journal/log and add them to `CEC_KEY_MAP`
+  - `track_next`/`track_prev` are exposed via `/volume` (cleared after each read) so any remote can skip between videos
+  - `cec-client` reconnects with exponential backoff; graceful SIGTERM/SIGINT; `/health` endpoint; env overrides for port/step/volume/state/log/name
 
 **Integration flow:**
 ```
-Toshiba Remote → CEC → cec_volume.py:8765 → autoplay.js poll (3s)
+Toshiba/any remote → CEC → cec_volume.py:8765 → autoplay.js poll (3s)
   → <video>.volume/.muted + localStorage['yt.settings']
   → player.js init reads settings.volume/settings.muted
   → player.js volumechange writes back to settings
+  → track_next/track_prev → advance/previous video in channel playlist
 ```
 
 ### 1b. CEC daemon (`cec_volume.py`) + systemd service
@@ -187,9 +197,10 @@ The existing `tubehaus-cec-volume.service` on this kiosk already runs it; the wa
 Already applied via:
 1. **Docker:** `docker-compose.yml` mounts local `server/tubehaus_server.py`
 2. **Web assets:** Served from `/home/user/tubehaus/web` (bind mount in docker-compose)
-3. **Extension:** Chromium launched with `--load-extension=/home/user/tubehaus_ext`
+3. **Extension:** Chromium launched with `--load-extension=/home/user/tubehaus_ext` (AutoPlay v1.1.0)
 4. **CEC daemon:** `cec_volume.py` running as `tubehaus-cec-volume.service` on :8765 (see 1b above)
 5. **HDMI audio:** `setup-hdmi-audio.sh` sets the HDMI ALSA sink as default at 100%
+6. **Watchdog:** `kiosk_watchdog.sh` monitors X11, Chromium, audio, CEC bridge and tubehaus; restores the session on failure
 
 ### To Apply to Clean TubeHaus Checkout
 
@@ -214,13 +225,38 @@ cp tubehaus-cec-tweaks/cec_volume.py /home/user/cec_volume.py
 sudo cp tubehaus-cec-tweaks/deploy/tubehaus-cec-volume.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now tubehaus-cec-volume.service
+# verify: curl http://localhost:8765/volume   -> {"vol": 80, "mute": false, "track": null}
+#         curl http://localhost:8765/health   -> {"ok": true, ...}
 
 # 6. HDMI audio (optional, run once on boot)
 bash tubehaus-cec-tweaks/setup-hdmi-audio.sh
 
 # Rebuild/restart
 docker compose up -d --build
+
+### Configuring the channel playlist
+Edit `tubehaus_ext/autoplay.js` `CHANNEL_IDS` to list the channels to autoplay, in order:
+```js
+var CHANNEL_IDS = [
+  'UCtqJjb-miZrlCYrQq4iXfgQ', // @DJICEKTV (private / default)
+  'UC...',                      // second channel in the playlist
+  'UC...',                      // third channel
+];
 ```
+The extension plays each channel's most-viewed videos first, then cycles to the next channel and loops. The current channel index and per-channel queue persist in `sessionStorage` across reloads.
+
+### Configuring universal TV remotes
+`cec_volume.py` maps CEC remote keys to actions. The default map covers the most common codes:
+- `0x41` Volume Up, `0x42` Volume Down, `0x43` Mute, `0x46` Next track, `0x47` Previous track
+
+If your remote sends different codes, set `CEC_KEY_MAP` (JSON) in the service environment, e.g.:
+```ini
+# /etc/default/tubehaus-cec-volume (or Environment= in the unit)
+CEC_KEY_MAP={"0x44":"volume_up","0x45":"volume_down","0x46":"mute_toggle"}
+```
+First, run with `CEC_DEBUG=1` and press each remote button; the journal/log (`/home/user/cec_volume.log`) prints every received TRAFFIC line and any unmapped operand. Add the observed codes to `CEC_KEY_MAP` and restart the service.
+
+`track_next` / `track_prev` advance or go back one video in the channel playlist and are exposed via `http://127.0.0.1:8765/volume` (cleared after each read).
 
 ---
 

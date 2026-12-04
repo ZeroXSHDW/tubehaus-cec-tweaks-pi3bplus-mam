@@ -1,24 +1,25 @@
 // TubeHaus kiosk autoplay content script.
-// Plays ONLY the DJ ICEK' RECORDS channel (@DJICEKTV), starting with the most
-// popular videos and walking down the channel's own catalogue by view count.
-// It never uses the player's "Next" button (that advances to other channels)
-// and disables the player's own autoplay for the same reason. Playback position
-// is persisted in sessionStorage so a full page load resumes the sequence.
+// Plays a playlist of YouTube channels, one after another. For each channel it
+// walks the channel's full catalogue by view count and plays the most popular
+// videos first. It never uses the player's "Next" button and disables the
+// player's own autoplay. Playback position and channel index persist across
+// reloads via sessionStorage so the kiosk resumes the sequence.
+// TV remote volume keys (HDMI-CEC) are read from cec_volume.py on :8765 and
+// applied to the <video> element and persisted to yt.settings.
 (function () {
   'use strict';
 
-  var CHANNEL_ID = 'UCtqJjb-miZrlCYrQq4iXfgQ'; // @DJICEKTV
-  var CHANNEL_PATH = '/channel/' + CHANNEL_ID;
-  var API = '/api/v1/channels/' + CHANNEL_ID;
-  var Q_KEY = 'th_queue';
-  var QI_KEY = 'th_qi';
-  var QTS_KEY = 'th_queue_ts';
-  var QCH_KEY = 'th_queue_ch';
-  var MAX_AGE = 1 * 60 * 60 * 1000; // refresh full catalogue every 1 h (was 6 h) so new uploads appear sooner — the channel adds songs regularly and the kiosk should play them without a long wait
+  // Playlist of channels to autoplay, in order. Add private / public channel IDs here.
+  var CHANNEL_IDS = [
+    'UCtqJjb-miZrlCYrQq4iXfgQ', // @DJICEKTV (default / private channel)
+  ];
+  var START_CHANNEL = 0; // index into CHANNEL_IDS to begin with
+  var MAX_AGE = 1 * 60 * 60 * 1000; // refresh full catalogue every 1 h
 
-  var queue = [];      // [{id, views}] sorted by views desc
-  var qi = 0;          // current index into queue
+  var queue = [];      // current channel's queue [{id, views}] sorted by views desc
+  var qi = 0;          // current index into current channel's queue
   var idSet = {};      // membership test: only this channel's ids
+  var channelIdx = START_CHANNEL;
   var lastEnded = false;
   var lastAdvance = 0;
   var lastSkip = 0;
@@ -27,8 +28,18 @@
   var lastVidId = null;
   var watchNoVideoSince = 0;
   var stallNudged = false;
-  var kioskVol = 0.8;   // software volume 0..1 (driven by TV remote via CEC)
+  var kioskVol = 0.8;
   var kioskMute = false;
+
+  function channelId() { return CHANNEL_IDS[channelIdx] || CHANNEL_IDS[0]; }
+  function channelPath() { return '/channel/' + channelId(); }
+  function apiUrl() { return '/api/v1/channels/' + channelId(); }
+
+  function qKey() { return 'th_queue:' + channelId(); }
+  function qiKey() { return 'th_qi:' + channelId(); }
+  function qtsKey() { return 'th_queue_ts:' + channelId(); }
+  function qchKey() { return 'th_queue_ch:' + channelId(); }
+  function cidxKey() { return 'th_channel_idx'; }
 
   function curVideoId() {
     try {
@@ -54,24 +65,27 @@
 
   function save() {
     try {
-      sessionStorage.setItem(Q_KEY, JSON.stringify(queue));
-      sessionStorage.setItem(QI_KEY, String(qi));
-      sessionStorage.setItem(QTS_KEY, String(Date.now()));
-      sessionStorage.setItem(QCH_KEY, CHANNEL_ID);
+      sessionStorage.setItem(qKey(), JSON.stringify(queue));
+      sessionStorage.setItem(qiKey(), String(qi));
+      sessionStorage.setItem(qtsKey(), String(Date.now()));
+      sessionStorage.setItem(qchKey(), channelId());
+      sessionStorage.setItem(cidxKey(), String(channelIdx));
     } catch (e) {}
   }
 
   function loadStored() {
     try {
-      var ch = sessionStorage.getItem(QCH_KEY);
-      if (ch && ch !== CHANNEL_ID) return false; // cache from another channel
-      var ts = parseInt(sessionStorage.getItem(QTS_KEY) || '0', 10);
-      var q = JSON.parse(sessionStorage.getItem(Q_KEY) || '[]');
-      var i = parseInt(sessionStorage.getItem(QI_KEY) || '0', 10);
+      var ch = sessionStorage.getItem(qchKey());
+      if (ch && ch !== channelId()) return false;
+      var ts = parseInt(sessionStorage.getItem(qtsKey()) || '0', 10);
+      var q = JSON.parse(sessionStorage.getItem(qKey()) || '[]');
+      var i = parseInt(sessionStorage.getItem(qiKey()) || '0', 10);
+      var ci = parseInt(sessionStorage.getItem(cidxKey()) || String(START_CHANNEL), 10);
+      if (ci >= 0 && ci < CHANNEL_IDS.length) channelIdx = ci;
       if (q && q.length && isFinite(i)) {
         queue = q; qi = ((i % q.length) + q.length) % q.length;
         rebuildSet();
-        return Date.now() - ts < MAX_AGE; // fresh enough
+        return Date.now() - ts < MAX_AGE;
       }
     } catch (e) {}
     return false;
@@ -82,12 +96,15 @@
     for (var i = 0; i < queue.length; i++) idSet[queue[i].id] = true;
   }
 
-  // Walk the channel's full catalogue via the /videos tab continuations (the channel
-  // endpoint only returns the latest ~25). Sorts every video by view count so the kiosk
-  // plays the most popular songs across the channel's whole history, not just new uploads.
+  function advanceChannel() {
+    channelIdx = (channelIdx + 1) % CHANNEL_IDS.length;
+    qi = 0;
+    save();
+  }
+
   function fetchQueue(cb) {
     function views(v) { try { return parseInt(v.viewCount || 0, 10) || 0; } catch (e) { return 0; } }
-    var all = [], pages = 0, MAX_PAGES = 60; // 1.7K videos / 30 per page ~= 57 pages
+    var all = [], pages = 0, MAX_PAGES = 60;
     function page(url, retry) {
       fetch(url, { cache: 'no-cache' })
         .then(function (r) {
@@ -101,8 +118,7 @@
           pages++;
           var cont = d && d.continuation;
           if (cont && pages < MAX_PAGES) {
-            // small gap so 57 pages + other API calls stay under the per-minute rate limit
-            setTimeout(function () { page(API + '/videos?continuation=' + encodeURIComponent(cont)); }, 400);
+            setTimeout(function () { page(apiUrl() + '/videos?continuation=' + encodeURIComponent(cont)); }, 400);
           } else {
             finish();
           }
@@ -120,12 +136,9 @@
       }
       cb && cb();
     }
-    page(API + '/videos');
+    page(apiUrl() + '/videos');
   }
 
-  // In-SPA navigation: click a real link so the app's router (navigate) loads the page without a
-  // full reload (no ~1 s re-init stutter between videos). If nothing intercepts it, the browser
-  // follows the href as a normal navigation, so it is a safe fallback.
   function nav(href) {
     try {
       var a = document.createElement('a');
@@ -145,9 +158,16 @@
     nav('/watch?v=' + queue[qi].id);
   }
 
-  // Warm the next video's watch page so the transition has less buffering. The SPA
-  // router fetches the page HTML on navigation; a <link rel=prefetch> makes the
-  // browser fetch it in the background now, so the next advance starts faster.
+  function goNextChannel() {
+    advanceChannel();
+    if (!queue.length) {
+      if (loadStored()) { check(); return; }
+      fetchQueue(function () { setTimeout(check, 5000); });
+      return;
+    }
+    goIndex(0);
+  }
+
   var prefetchedId = null;
   function prefetchNext() {
     try {
@@ -169,7 +189,6 @@
     if (Math.abs(v.volume - kioskVol) > 0.01) v.volume = kioskVol;
   }
 
-  // Pull the software volume set by the TV remote (CEC bridge on :8765).
   var osdEl = null, osdTimer = null;
   function showOSD() {
     try {
@@ -206,6 +225,9 @@
             showOSD();
             syncVolumeToSettings(nv, nm);
           }
+          var tr = d.track;
+          if (tr === "next") { advance(); }
+          else if (tr === "prev") { goIndex(qi - 1); }
         })
         .catch(function () {});
     } catch (e) {}
@@ -223,28 +245,26 @@
   function applySettings() {
     try {
       var s = JSON.parse(localStorage.getItem('yt.settings') || '{}');
-      s.autoplay = false;      // do NOT let the player jump to other channels
+      s.autoplay = false;
       s.autoplayNext = false;
-      s.calm = true;           // no Shorts / recommendations / trending
-      s.miniplayer = false;    // never shrink to a corner player
-      s.quality = '720';       // hard cap: the Pi 4 decodes 720p H.264 in hardware (buttery smooth)
-      s.buffer = 45;           // lean read-ahead: the server is local, 45 s is plenty (less RAM/swap)
-      s.dearrow = false;       // kiosk jukebox: no per-video DeArrow title/thumbnail fetches
-      s.heatmap = false;       // no "most replayed" data to fetch/draw
-      s.smart = false;         // no "at a glance" analysis per video
-      s.sponsor = true;        // skip outro/music-offtopic segments so songs flow into each other
-      s.sponsorCats = ['sponsor', 'outro', 'music_offtopic']; // skip end-screen outros on music videos
-      s.ambient = true;        // ambient mode: soft glow of the video's colours behind it (1 draw/s, dark theme, <=1440p — cheap on the Pi, looks great for a music jukebox)
-      s.mediaSession = true;   // lock-screen / Bluetooth remote media keys (play/pause/next) work
-      s.theme = 'dark';        // dark UI: ambient mode only renders in the dark theme, and a dark room suits a music jukebox
-      s.nativeIphone = false;  // use Shaka player instead of native HLS
-      s.dataSaver = false;     // don't limit quality
+      s.calm = true;
+      s.miniplayer = false;
+      s.quality = '720';
+      s.buffer = 45;
+      s.dearrow = false;
+      s.heatmap = false;
+      s.smart = false;
+      s.sponsor = true;
+      s.sponsorCats = ['sponsor', 'outro', 'music_offtopic'];
+      s.ambient = true;
+      s.mediaSession = true;
+      s.theme = 'dark';
+      s.nativeIphone = false;
+      s.dataSaver = false;
       localStorage.setItem('yt.settings', JSON.stringify(s));
     } catch (e) {}
   }
 
-  // Force the video player to fill the whole screen (kiosk): the player's own
-  // .fs class is toggled off unless it is in real fullscreen, so pin it with CSS.
   function injectFullscreenStyle() {
     if (document.getElementById('th-fs-style')) return;
     var st = document.createElement('style');
@@ -261,9 +281,6 @@
   function setQuality() {
     try {
       var p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
-      // Cap at 720p: the Pi is under-volted and 1080p decode draws enough extra
-      // power to cause brownouts/stutter. 720p halves decode load for smoother
-      // playback. (Revert to 'highres'/'highres' if 1080p is wanted.)
       if (p && p.setPlaybackQualityRange) p.setPlaybackQualityRange('medium', 'hd720');
       if (p && p.setPlaybackQuality) p.setPlaybackQuality('hd720');
     } catch (e) {}
@@ -273,11 +290,9 @@
     var now = Date.now();
     if (now - lastAdvance < 4000) return;
     lastAdvance = now;
-    goIndex(qi + 1); // next most-popular video in THIS channel
+    goIndex(qi + 1);
   }
 
-  // Skip a video that failed to load (removed / region-blocked / error) so the
-  // kiosk moves on instead of reload-looping on a dead video.
   function skipNext() {
     var now = Date.now();
     if (now - lastSkip < 2500) return;
@@ -287,21 +302,17 @@
 
   function check() {
     injectFullscreenStyle();
-    // Ensure we have a catalogue.
     if (!queue.length) {
       if (loadStored()) { check(); return; }
-      fetchQueue(function () { setTimeout(check, 5000); }); // back off if empty
+      fetchQueue(function () { setTimeout(check, 5000); });
       return;
     }
 
     var id = curVideoId();
 
     if (isWatchPage()) {
-      // If the loaded video is not one of this channel's, bounce back.
       if (id && !idSet[id]) { goIndex(qi); return; }
 
-      // Reset per-video tracking when the video changes (navigation / advance),
-      // so a fresh video is not judged against the previous one's stall timer.
       if (id !== lastVidId) {
         lastVidId = id;
         lastTime = -1;
@@ -313,21 +324,19 @@
 
       var v = findVideo();
       if (!v) {
-        // Player crashed / never rendered a <video>: reload after 10s.
         if (!watchNoVideoSince) watchNoVideoSince = Date.now();
         if (Date.now() - watchNoVideoSince > 10000) { location.reload(); return; }
         setTimeout(check, 1500); return;
       }
       watchNoVideoSince = 0;
 
-      // Skip videos that errored (removed / region-blocked / decode failure).
       var errEl = document.querySelector('.ytp-err.show');
       if (v.error || errEl) { skipNext(); return; }
 
       enforceAudio(v);
 
       if (v.ended) {
-        if (!lastEnded) { lastEnded = true; advance(); }
+        if (!lastEnded) { lastEnded = true; goNextChannel(); }
         return;
       }
       lastEnded = false;
@@ -340,35 +349,28 @@
         return;
       }
 
-      // Playing: detect a stalled stream and recover fast so playback does not
-      // visibly freeze. A play() nudge is a no-op when already playing, so try it
-      // early (4s frozen); only skip to the next video if still frozen after it.
-      // A still-loading buffer (readyState < 3) gets a longer grace window.
-      prefetchNext(); // keep the next video's page warm for a seamless transition
+      prefetchNext();
       if (v.currentTime !== lastTime) {
         lastTime = v.currentTime;
         lastProgress = Date.now();
         stallNudged = false;
       } else {
         var stalled = Date.now() - lastProgress;
-        var buffering = v.readyState < 3; // HAVE_FUTURE_DATA not reached yet
+        var buffering = v.readyState < 3;
         if (buffering) {
-          if (stalled > 5000) skipNext(); // loading forever: move on (was 20s — too long a freeze)
+          if (stalled > 5000) skipNext();
         } else if (stalled > 3000 && !stallNudged) {
-          stallNudged = true; // nudge early, then give it a short grace window
+          stallNudged = true;
           lastProgress = Date.now();
           var np = v.play();
           if (np && np.catch) np.catch(function () {});
         } else if (stalled > 6000) {
-          skipNext(); // still frozen after the nudge: dead stream, move on
+          skipNext();
         }
       }
       return;
     }
 
-    // Not on a watch page (i.e. the channel launch page): always start from
-    // the most popular video. Video-to-video reloads stay on /watch, so the
-    // running order is preserved across those.
     qi = 0;
     save();
     goIndex(0);
@@ -377,9 +379,6 @@
   applySettings();
   injectFullscreenStyle();
   loadStored();
-  // Start playback monitoring immediately so the video is not blocked behind the
-  // full-catalogue fetch. fetchQueue runs in the background (deferred to idle) so
-  // its 57-page walk never stalls the main thread / video start on a fresh session.
   setTimeout(check, 1500);
   setInterval(check, 1500);
   setInterval(pollVolume, 3000);
@@ -390,11 +389,7 @@
   if (window.requestIdleCallback) requestIdleCallback(backgroundFetch, { timeout: 3000 });
   else setTimeout(backgroundFetch, 3000);
 
-  // If a reload happened, make sure we resume at the stored index.
   addEventListener('load', function () { setTimeout(check, 1000); });
 
-  // Periodic safety reload to curb renderer memory growth on long uptimes.
-  // 1 h (not 2): the under-volted Pi swaps sooner, so a tighter reload keeps the
-  // renderer's heap lean and playback smooth over days of uptime.
   setTimeout(function () { location.reload(); }, 60 * 60 * 1000);
 })();
