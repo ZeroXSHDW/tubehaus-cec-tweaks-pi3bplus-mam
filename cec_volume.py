@@ -79,6 +79,11 @@ def load_preferences_env():
                         CEC_NAME = v
                     elif k == "CHANNEL_IDS" and "channel_ids" not in settings:
                         settings["channel_ids"] = [c.strip() for c in v.split(",") if c.strip()]
+                    elif k == "MAX_HEIGHT" and "max_height" not in settings:
+                        try:
+                            settings["max_height"] = int(v)
+                        except ValueError:
+                            pass
     except FileNotFoundError:
         pass
     except Exception:
@@ -98,6 +103,7 @@ settings = {          # user-configurable kiosk settings
     "channel_rotate_videos": 0,
     "channel_rotate_minutes": 0,
     "history_size": 50,
+    "max_height": 720,
     "pending_channel": None,
 }
 lock = threading.Lock()

@@ -19,6 +19,7 @@
   var CHANNEL_ROTATE_MINUTES = 0;     // auto-switch channel after T minutes (0 = disabled)
   var HISTORY_SIZE = 50;              // recent videos to avoid repeating
   var AUTO_STANDBY_MINUTES = 0;       // auto TV standby after N min of no remote activity (0 = disabled)
+  var MAX_HEIGHT = 720;               // max video height for hardware decode (720 on Pi 4)
 
   var queue = [];      // current channel's queue [{id, views}] sorted by views desc
   var qi = 0;          // current index into current channel's queue
@@ -388,7 +389,7 @@
       s.autoplayNext = false;
       s.calm = true;
       s.miniplayer = false;
-      s.quality = '720';
+      s.quality = String(MAX_HEIGHT);
       s.buffer = 45;
       s.dearrow = false;
       s.heatmap = false;
@@ -473,6 +474,7 @@
         if (typeof s.channel_rotate_videos === 'number') CHANNEL_ROTATE_VIDEOS = s.channel_rotate_videos;
         if (typeof s.channel_rotate_minutes === 'number') CHANNEL_ROTATE_MINUTES = s.channel_rotate_minutes;
         if (typeof s.history_size === 'number') HISTORY_SIZE = s.history_size;
+        if (typeof s.max_height === 'number') MAX_HEIGHT = s.max_height;
         if (s.pending_channel && s.pending_channel !== channelId()) {
           var idx = CHANNEL_IDS.indexOf(s.pending_channel);
           if (idx >= 0) {

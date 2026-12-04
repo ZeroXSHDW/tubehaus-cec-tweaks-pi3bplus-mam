@@ -285,6 +285,10 @@
       <div class="label">History Size</div>
       <input type="number" id="histInput" min="0" step="1" style="width:100%;padding:8px;border-radius:6px;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.14);color:#e2e8f0" placeholder="50">
     </div>
+    <div class="status-item" style="min-width: 200px">
+      <div class="label">Max Height (p)</div>
+      <input type="number" id="maxHeightInput" min="0" step="1" style="width:100%;padding:8px;border-radius:6px;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.14);color:#e2e8f0" placeholder="720">
+    </div>
   </div>
   <div style="margin-top: 10px">
     <div class="label" style="font-size:0.8rem;color:#94a3b8;margin-bottom:6px">Channel IDs (comma-separated)</div>
@@ -544,6 +548,7 @@
         document.getElementById('rotVidInput').value = s.channel_rotate_videos || '';
         document.getElementById('rotMinInput').value = s.channel_rotate_minutes || '';
         document.getElementById('histInput').value = s.history_size || '';
+        document.getElementById('maxHeightInput').value = s.max_height || '';
         document.getElementById('channelIdsInput').value = Array.isArray(s.channel_ids) ? s.channel_ids.join(', ') : '';
       })
       .catch(function () {});
@@ -554,12 +559,14 @@
     var rotVid = document.getElementById('rotVidInput').value;
     var rotMin = document.getElementById('rotMinInput').value;
     var hist = document.getElementById('histInput').value;
+    var mh = document.getElementById('maxHeightInput').value;
     var chStr = document.getElementById('channelIdsInput').value;
     var body = {};
     if (stby !== '') body.auto_standby_minutes = parseInt(stby, 10);
     if (rotVid !== '') body.channel_rotate_videos = parseInt(rotVid, 10);
     if (rotMin !== '') body.channel_rotate_minutes = parseInt(rotMin, 10);
     if (hist !== '') body.history_size = parseInt(hist, 10);
+    if (mh !== '') body.max_height = parseInt(mh, 10);
     if (chStr !== '') {
       body.channel_ids = chStr.split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s.length > 0; });
     }
