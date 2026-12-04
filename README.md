@@ -21,7 +21,7 @@ A fork of TubeHaus with kiosk tweaks for Raspberry Pi 4 + TV setups.
 ![Docker: arm64](https://img.shields.io/badge/docker-arm64-2496ED?logo=docker&logoColor=white)
 ![Pi 4](https://img.shields.io/badge/pi-4-009244?logo=raspberry-pi&logoColor=white)
 
-**[📦 Install on Pi 4](#install-on-pi-4-one-command)** &nbsp;·&nbsp; **[🔧 Tweaks](#tweaks)** &nbsp;·&nbsp; **[📺 Live demo](https://github.com/ZeroXSHDW/tubehaus-cec-tweaks#demo-video)**
+**[📦 Install on Pi 4](#install-on-pi-4-one-command)** &nbsp;·&nbsp; **[🔧 Tweaks](#tweaks)** &nbsp;·&nbsp; **[📺 Live demo](https://github.com/ZeroXSHDW/tubehaus-cec-tweaks#demo-video)** &nbsp;·&nbsp; **[🏠 Private prefs](https://github.com/ZeroXSHDW/tubehaus-cec-tweaks#personal-preferences)**
 
 </div>
 
@@ -220,7 +220,7 @@ FreeTube and NewPipe are great, mature projects, and TubeHaus owes a lot to them
 | **An address** | a domain or a free wildcard name such as sslip.io for HTTPS, or plain HTTP on a LAN |
 
 ```sh
-git clone https://github.com/ZeroXSHDW/tubehaus && cd tubehaus
+git clone https://github.com/ZeroXSHDW/tubehaus-pi && cd tubehaus
 cp .env.example .env        # set your domain
 docker compose pull         # prebuilt images, amd64 and arm64
 docker compose up -d
@@ -270,7 +270,7 @@ The same three containers are also described for [Flisk](https://flisk.sh) and r
 
 ```sh
 npm install -g @flisk-sh/flisk   # Flisk 1.4.26 or later
-git clone https://github.com/ZeroXSHDW/tubehaus && cd tubehaus
+git clone https://github.com/ZeroXSHDW/tubehaus-pi && cd tubehaus
 cp .env.example .env
 flisk up                          # flisk status / flisk logs --service tubehaus / flisk down
 ```
@@ -360,7 +360,7 @@ curl -x http://127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace   # warp
 **2. The TubeHaus server.**
 
 ```sh
-git clone https://github.com/ZeroXSHDW/tubehaus /opt/tubehaus
+git clone https://github.com/ZeroXSHDW/tubehaus-pi /opt/tubehaus
 cd /opt/tubehaus && cp .env.example .env    # edit it
 sudo cp deploy/tubehaus.service /etc/systemd/system/ && sudo systemctl enable --now tubehaus
 ```
@@ -632,7 +632,7 @@ Pick one of the two for a server, not both: they use the same ports and differen
 You need Docker and Flisk 1.4.26 or later (`npm install -g @flisk-sh/flisk`; `flisk doctor` checks the rest).
 
 ```sh
-git clone https://github.com/ZeroXSHDW/tubehaus && cd tubehaus
+git clone https://github.com/ZeroXSHDW/tubehaus-pi && cd tubehaus
 cp .env.example .env        # set your domain, as for docker compose
 flisk up
 ```
@@ -777,14 +777,14 @@ The fastest way is the kiosk install script — it clones the repo, starts TubeH
 configures CEC, installs systemd services, and sets up the X11 + Chromium kiosk session:
 
 ```bash
-curl -L https://raw.githubusercontent.com/ZeroXSHDW/tubehaus/main/deploy/config/install-kiosk.sh | bash
+curl -L https://raw.githubusercontent.com/ZeroXSHDW/tubehaus-pi/main/deploy/config/install-kiosk.sh | bash
 ```
 
 Or do it manually:
 
 ```bash
 # 1. Clone this repo
-git clone https://github.com/ZeroXSHDW/tubehaus.git
+git clone https://github.com/ZeroXSHDW/tubehaus-pi.git
 cd tubehaus
 
 # 2. Copy env (Pi 4 kiosk defaults: no auth, 720p max, prefetch 2)

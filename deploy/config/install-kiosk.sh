@@ -4,7 +4,7 @@
 # Sets up TubeHaus + CEC tweaks on a Raspberry Pi 4 TV kiosk.
 #
 # Run as the pi user (not root - uses sudo when needed):
-#   curl -L https://raw.githubusercontent.com/ZeroXSHDW/tubehaus/main/deploy/config/install-kiosk.sh | bash
+#   curl -L https://raw.githubusercontent.com/ZeroXSHDW/tubehaus-pi/main/deploy/config/install-kiosk.sh | bash
 # =====================================================================
 set -euo pipefail
 
@@ -24,7 +24,7 @@ command -v cec-client >/dev/null 2>&1 || { echo "WARNING: cec-client not found. 
 # ---------------------------------------------------------------- 1. Clone repo
 if [ ! -d "$REPO_DIR" ]; then
     log "Cloning TubeHaus repo to $REPO_DIR..."
-    git clone https://github.com/ZeroXSHDW/tubehaus.git "$REPO_DIR"
+    git clone https://github.com/ZeroXSHDW/tubehaus-pi.git "$REPO_DIR"
 else
     log "Repo already exists at $REPO_DIR, pulling latest..."
     git -C "$REPO_DIR" pull
