@@ -393,7 +393,10 @@
 </div>
 
 <script>
-  var BASE = 'http://localhost:8765';
+  // CEC bridge runs on :8765 on the same host as this dashboard (:8766).
+  // Derive BASE from window.location so the dashboard works when accessed
+  // from any device on the LAN (not just localhost).
+  var BASE = window.location.protocol + '//' + window.location.hostname + ':8765';
   var volSlider = document.getElementById('volSlider');
   var volSliderVal = document.getElementById('volSliderVal');
   var ignoringSlider = false;
@@ -764,7 +767,9 @@
   function checkTubehaus() {
     var status = document.getElementById('systemStatus');
     status.textContent = 'Checking TubeHaus...';
-    fetch('http://localhost/channel/UCtqJjb-miZrlCYrQq4iXfgQ', { cache: 'no-store', mode: 'no-cors' })
+    var host = window.location.hostname;
+    var tsUrl = window.location.protocol + '//' + host + '/channel/UCtqJjb-miZrlCYrQq4iXfgQ';
+    fetch(tsUrl, { cache: 'no-store', mode: 'no-cors' })
       .then(function () {
         status.textContent = 'TubeHaus is reachable.';
         setTimeout(function () { status.textContent = ''; }, 3000);

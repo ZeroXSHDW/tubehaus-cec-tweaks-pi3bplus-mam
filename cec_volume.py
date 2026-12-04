@@ -90,13 +90,6 @@ def load_preferences_env():
         pass
 
 
-load_preferences_env()
-
-vol = DEFAULT_VOL
-mute = False
-action = None         # "next"|"prev"|"play_pause"|"up"|"down"|"left"|"right"|"select"|"back"|"home"|"info"|None, returned once by /volume then cleared
-power_on = True       # TV power state (optimistic, updated by CEC messages)
-now_playing = None    # {"id":..., "title":..., "channel":..., "startedAt":...} set by extension
 settings = {          # user-configurable kiosk settings
     "channel_ids": ["UCtqJjb-miZrlCYrQq4iXfgQ"],
     "auto_standby_minutes": 0,
@@ -106,6 +99,14 @@ settings = {          # user-configurable kiosk settings
     "max_height": 720,
     "pending_channel": None,
 }
+
+load_preferences_env()
+
+vol = DEFAULT_VOL
+mute = False
+action = None         # "next"|"prev"|"play_pause"|"up"|"down"|"left"|"right"|"select"|"back"|"home"|"info"|None, returned once by /volume then cleared
+power_on = True       # TV power state (optimistic, updated by CEC messages)
+now_playing = None    # {"id":..., "title":..., "channel":..., "startedAt":...} set by extension
 lock = threading.Lock()
 stop = threading.Event()
 
@@ -454,15 +455,21 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if path != "/volume":
+        if path != "/volume" and path != "/action/pop":
             self.send_response(404)
             self.end_headers()
             return
-        with lock:
-            a = action
-            action = None
-            body = json.dumps({"vol": vol, "mute": mute, "action": a,
-                               "power_on": power_on}).encode()
+        if path == "/action/pop":
+            with lock:
+                a = action
+                action = None
+                body = json.dumps({"vol": vol, "mute": mute, "action": a,
+                                   "power_on": power_on}).encode()
+        else:
+            # /volume: peek at action without clearing (dashboard reads this)
+            with lock:
+                body = json.dumps({"vol": vol, "mute": mute, "action": action,
+                                   "power_on": power_on}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self._cors()

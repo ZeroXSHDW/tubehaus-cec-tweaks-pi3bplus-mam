@@ -14,6 +14,20 @@ log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "$LOG_FILE"
 }
 
+# Verify startx is available (needed to launch X11 + Chromium kiosk)
+if ! command -v startx >/dev/null 2>&1; then
+    log "ERROR: startx not found. Install x11-xserver-utils / xinit package."
+    log "  Run: apt-get install xinit xserver-xorg x11-xserver-utils"
+    exit 1
+fi
+
+# Verify chromium binary exists
+if [ ! -x /usr/lib/chromium/chromium ] && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
+    log "ERROR: chromium binary not found. Install chromium package."
+    log "  Run: apt-get install chromium"
+    exit 1
+fi
+
 # Cached ALSA PCM card - detected once, re-detected only when audio breaks.
 # Prevents card flapping (0 <-> 1) on every setup_audio() call.
 CACHED_ALSA_CARD=""

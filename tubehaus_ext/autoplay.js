@@ -304,6 +304,25 @@
             showOSD(kioskMute ? 'Muted' : 'Volume', Math.round(kioskVol * 100) + '%');
             syncVolumeToSettings(nv, nm);
           }
+          // Actions are now consumed via separate /action/pop endpoint to avoid
+          // race with dashboard reading /volume (which no longer clears action)
+          pollAction();
+        })
+        .catch(function () {
+          if (bridgeUp) {
+            bridgeUp = false;
+            bridgeDownSince = Date.now();
+            showOSD('CEC bridge', 'offline — volume keys disabled');
+          }
+        });
+    } catch (e) {}
+  }
+
+  function pollAction() {
+    try {
+      fetch('http://localhost:8765/action/pop', { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : {}; })
+        .then(function (d) {
           var ac = d.action;
           if (ac) {
             noteRemoteActivity();
@@ -320,13 +339,7 @@
             else if (ac === "info") { showOSD("Info", ""); }
           }
         })
-        .catch(function () {
-          if (bridgeUp) {
-            bridgeUp = false;
-            bridgeDownSince = Date.now();
-            showOSD('CEC bridge', 'offline — volume keys disabled');
-          }
-        });
+        .catch(function () {});
     } catch (e) {}
   }
 

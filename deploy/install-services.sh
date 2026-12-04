@@ -37,10 +37,16 @@ fi
 TARGET_USER="${SUDO_USER:-user}"
 log "Installing TubeHaus kiosk services for user: $TARGET_USER"
 
-# 1. Ensure cec-utils is installed
+# 1. Ensure required packages are installed
+log "Ensuring required packages..."
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends \
+    cec-utils python3 ffmpeg yt-dlp xserver-xorg xinit openbox chromium \
+    2>/dev/null || log "WARNING: Some packages may already be installed or unavailable"
+
 if ! command -v cec-client >/dev/null 2>&1; then
-    log "Installing cec-utils..."
-    apt-get update -qq && apt-get install -y -qq cec-utils
+    log "ERROR: cec-client not found. Install cec-utils manually (apt-get install cec-utils)."
+    exit 1
 fi
 
 # 2. Copy runtime files
@@ -62,7 +68,7 @@ chown "$TARGET_USER:$TARGET_USER" "$USER_HOME/kiosk_watchdog.sh"
 chmod 755 "$USER_HOME/kiosk_watchdog.sh"
 
 # 3. Copy Pi detect + xinitrc + asoundrc + bash_profile
-cp "$PI_DETECT" "$REPO_DIR/../deploy/config/pi-detect.sh" 2>/dev/null || true
+# pi-detect.sh is sourced by xinitrc from its repo location; no copy needed.
 cp "$XINITRC" "$USER_HOME/.xinitrc" 2>/dev/null || true
 chown "$TARGET_USER:$TARGET_USER" "$USER_HOME/.xinitrc" 2>/dev/null || true
 chmod +x "$USER_HOME/.xinitrc" 2>/dev/null || true
