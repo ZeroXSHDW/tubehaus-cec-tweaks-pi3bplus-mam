@@ -10,12 +10,14 @@
   'use strict';
 
   // Playlist of channels to autoplay, in order. Add private / public channel IDs here.
+  // Currently set to DJ ICEK only — with CHANNEL_ROTATE_VIDEOS=0 it plays ALL
+  // DJ ICEK videos, cycling through the full catalogue repeatedly.
   var CHANNEL_IDS = [
     'UCtqJjb-miZrlCYrQq4iXfgQ', // @DJICEKTV (default / private channel)
   ];
   var START_CHANNEL = 0;              // index into CHANNEL_IDS to begin with
   var MAX_AGE = 1 * 60 * 60 * 1000;   // refresh full catalogue every 1 h
-  var CHANNEL_ROTATE_VIDEOS = 10;     // auto-switch channel after N videos (0 = disabled)
+  var CHANNEL_ROTATE_VIDEOS = 0;     // auto-switch channel after N videos (0 = disabled = stay on DJ ICEK, play ALL his videos)
   var CHANNEL_ROTATE_MINUTES = 0;     // auto-switch channel after T minutes (0 = disabled)
   var HISTORY_SIZE = 50;              // recent videos to avoid repeating
   var AUTO_STANDBY_MINUTES = 0;       // auto TV standby after N min of no remote activity (0 = disabled)
