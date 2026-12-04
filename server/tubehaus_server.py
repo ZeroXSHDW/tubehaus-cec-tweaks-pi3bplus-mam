@@ -644,6 +644,22 @@ def dash_mpd(vid):
     fs = [f for f in d.get("adaptiveFormats") or [] if f.get("url") and f.get("init") and f.get("index")]
     if not fs:
         raise ValueError("no streams")
+    # When MAX_HEIGHT is set (Pi kiosk), restrict DASH to H.264 (avc1) video at
+    # or below the cap. Pi 4/5 has hardware H.264 decode; VP9/AV1 are software
+    # and stutter. HLS already does this (codecs="avc1" filter at line 531).
+    if MAX_HEIGHT > 0:
+        def _vheight(f):
+            m = re.match(r"(\d+)x(\d+)", f.get("size") or "")
+            return int(m.group(2)) if m else 9999
+        fs_h264 = [f for f in fs if not f.get("type", "").startswith("video/") or
+                   ('avc1' in (f.get("type") or "") and _vheight(f) <= MAX_HEIGHT)]
+        # Keep any video formats at all; if none match H.264+cap, fall back to
+        # unfiltered (better to play VP9 than nothing) but only within height cap.
+        vids = [f for f in fs_h264 if f.get("type", "").startswith("video/")]
+        if vids:
+            fs = fs_h264
+        else:
+            fs = [f for f in fs if not f.get("type", "").startswith("video/") or _vheight(f) <= MAX_HEIGHT]
     esc = lambda s: str(s).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
     sets = {}                                  # (kind, mime, track) -> [formats], in YouTube's order
     seen = set()
