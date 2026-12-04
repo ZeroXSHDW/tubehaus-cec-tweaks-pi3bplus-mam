@@ -135,9 +135,12 @@ def set_now_playing(info):
 def list_devices():
     # Scan cec-client for connected CEC devices
     try:
-        p = subprocess.Popen(["cec-client", "-s", "-d", "1", "-o", "TubeHaus"],
+        lenv = dict(os.environ)
+        if os.environ.get("CEC_ADAPTER"):
+            lenv["CEC_ADAPTER"] = os.environ["CEC_ADAPTER"]
+        p = subprocess.Popen(["cec-client", "-s", "-d", "1", "-o", CEC_NAME],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, text=True)
+                             stderr=subprocess.DEVNULL, text=True, env=lenv)
         try:
             out, _ = p.communicate("devices\n", timeout=5)
         except Exception:
@@ -252,7 +255,7 @@ def handle_power_off():
     if not HANDLE_POWER:
         return
     try:
-        p = subprocess.Popen(["cec-client", "-s", "-o", "TubeHaus"],
+        p = subprocess.Popen(["cec-client", "-s", "-o", CEC_NAME],
                              stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, text=True)
         try:
@@ -288,7 +291,7 @@ def switch_input_to_pi():
     # Tell the TV to switch its active source to this Pi (playback device, addr 4).
     # Image View On (0x90) from addr 4 makes most TVs auto-switch to the Pi's HDMI input.
     try:
-        p = subprocess.Popen(["cec-client", "-s", "-d", "4", "-o", "TubeHaus"],
+        p = subprocess.Popen(["cec-client", "-s", "-d", "4", "-o", CEC_NAME],
                              stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, text=True)
         try:
@@ -727,8 +730,11 @@ def listen():
     while not stop.is_set():
         log("starting cec-client (%s)" % " ".join(cec_client_cmd()))
         try:
+            lenv = dict(os.environ)
+            if os.environ.get("CEC_ADAPTER"):
+                lenv["CEC_ADAPTER"] = os.environ["CEC_ADAPTER"]
             p = subprocess.Popen(cec_client_cmd(), stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, text=True, bufsize=1)
+                                 stderr=subprocess.STDOUT, text=True, bufsize=1, env=lenv)
         except FileNotFoundError:
             log("cec-client not installed; retrying in %ds" % backoff)
             if stop.wait(backoff):
