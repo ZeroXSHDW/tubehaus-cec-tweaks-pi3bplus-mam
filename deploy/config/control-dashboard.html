@@ -317,6 +317,15 @@
   </div>
 </div>
 
+<!-- Bridge Logs -->
+<div class="card">
+  <h2>&#128221; Bridge Logs</h2>
+  <div id="logList" style="font-size:0.75rem;font-family:monospace;color:#e2e8f0;max-height:200px;overflow-y:auto;background:rgba(0,0,0,0.3);padding:8px;border-radius:4px;border:1px solid rgba(255,255,255,0.08)">Loading logs...</div>
+  <div class="btn-group btn-grid-2" style="margin-top: 8px">
+    <button class="small" onclick="refreshLogs()">Refresh</button>
+  </div>
+</div>
+
 <!-- CEC Devices -->
 <div class="card">
   <h2>&#128251; CEC Devices</h2>
@@ -502,12 +511,14 @@
   fetchNowPlaying();
   fetchVpnStatus();
   fetchChannels();
+  refreshLogs();
   loadSettings();
   setInterval(fetchStatus, 3000);
   setInterval(fetchNowPlaying, 5000);
   setInterval(fetchVpnStatus, 10000);
   setInterval(fetchChannels, 30000);
   setInterval(loadSettings, 30000);
+  setInterval(refreshLogs, 30000);
 
   function fetchChannels() {
     fetch(BASE + '/settings', { cache: 'no-store' })
@@ -684,6 +695,20 @@
       })
       .catch(function () {
         status.textContent = 'Failed to clear history.';
+      });
+  }
+
+  function refreshLogs() {
+    fetch(BASE + '/logs', { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (d) {
+        var logs = d.logs || [];
+        document.getElementById('logList').innerHTML = logs.map(function (l) {
+          return '<div style="margin:2px 0">' + esc(l) + '</div>';
+        }).join('');
+      })
+      .catch(function () {
+        document.getElementById('logList').textContent = 'Failed to load logs';
       });
   }
 

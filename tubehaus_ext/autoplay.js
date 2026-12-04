@@ -40,6 +40,8 @@
   var history = [];          // recently played video ids
   var nowPlaying = null;     // {id, title, channel, startedAt}
   var lastRemoteActivity = Date.now(); // for auto-standby
+  var bridgeUp = true;                 // CEC bridge reachable?
+  var bridgeDownSince = 0;             // when bridge went down (0 = up)
 
   function channelId() { return CHANNEL_IDS[channelIdx] || CHANNEL_IDS[0]; }
   function channelPath() { return '/channel/' + channelId(); }
@@ -281,8 +283,12 @@
   function pollVolume() {
     try {
       fetch('http://localhost:8765/volume', { cache: 'no-store' })
-        .then(function (r) { return r.json(); })
+        .then(function (r) { return r.ok ? r.json() : {}; })
         .then(function (d) {
+          if (!bridgeUp) {
+            bridgeUp = true;
+            showOSD('CEC bridge', 'back online');
+          }
           var nv = (typeof d.vol === 'number') ? Math.max(0, Math.min(1, d.vol / 100)) : kioskVol;
           var nm = !!d.mute;
           if (nv !== kioskVol || nm !== kioskMute) {
@@ -307,7 +313,13 @@
             else if (ac === "info") { showOSD("Info", ""); }
           }
         })
-        .catch(function () {});
+        .catch(function () {
+          if (bridgeUp) {
+            bridgeUp = false;
+            bridgeDownSince = Date.now();
+            showOSD('CEC bridge', 'offline — volume keys disabled');
+          }
+        });
     } catch (e) {}
   }
 

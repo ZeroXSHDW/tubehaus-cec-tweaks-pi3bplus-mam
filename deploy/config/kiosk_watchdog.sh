@@ -130,6 +130,28 @@ check_network() {
     return 0
 }
 
+# Function to check if Chromium is frozen (stuck in uninterruptible sleep state D)
+check_chromium_unresponsive() {
+    local pid state
+    pid=$(pgrep -f "chromium.*kiosk" | head -1)
+    [ -z "$pid" ] && return 0  # Chromium not running, handled elsewhere
+    state=$(awk '{print $3}' /proc/$pid/stat 2>/dev/null)
+    # State D = uninterruptible sleep (frozen waiting on I/O)
+    if [ "$state" = "D" ]; then
+        if [ "$chromium_frozen_since" -eq 0 ]; then
+            chromium_frozen_since=$now
+        elif [ $((now - chromium_frozen_since)) -ge $CHROMIUM_FROZEN_THRESHOLD ]; then
+            log "Chromium frozen (state D) for $CHROMIUM_FROZEN_THRESHOLD s, restarting kiosk..."
+            restart_session
+            chromium_frozen_since=0
+            return 1
+        fi
+    else
+        chromium_frozen_since=0
+    fi
+    return 0
+}
+
 # Function to check if CEC volume is sane (not muted/zero when playing)
 check_cec_volume_sane() {
     local vol mute
@@ -272,6 +294,8 @@ audio_silent_since=0
 video_frozen_since=0
 last_np_id=""
 last_np_time=0
+chromium_frozen_since=0
+CHROMIUM_FROZEN_THRESHOLD=60   # 1 min of Chromium stuck in D state = frozen
 last_check=0
 last_cec_check=0
 last_thermal_check=0
@@ -373,6 +397,9 @@ while true; do
         fi
         last_network_check=$now
     fi
+
+    # Check Chromium is not frozen (stuck in D state)
+    check_chromium_unresponsive
 
     # Check TubeHaus (log only) and re-apply audio periodically
     if [ $((now - last_check)) -ge 30 ]; then

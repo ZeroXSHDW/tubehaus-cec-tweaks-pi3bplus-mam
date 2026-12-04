@@ -438,6 +438,22 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if path == "/logs":
+            try:
+                with open(LOG_FILE) as f:
+                    lines = f.readlines()[-50:]  # last 50 lines
+            except FileNotFoundError:
+                lines = ["(no log file yet)"]
+            except Exception as e:
+                lines = ["(error reading log: %s)" % e]
+            body = json.dumps({"logs": [l.rstrip("\n") for l in lines]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self._cors()
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path != "/volume":
             self.send_response(404)
             self.end_headers()
@@ -770,11 +786,127 @@ def listen():
         backoff = min(backoff * 2, 30)
 
 
+def doctor():
+    """Startup validation: checks CEC adapter, audio card, and reports issues.
+    Exit code 0 = all OK, 1 = issues found."""
+    import glob as _glob
+    issues = 0
+    print("=== TubeHaus CEC Bridge Doctor ===")
+    print()
+
+    # CEC adapter
+    adapter = os.environ.get("CEC_ADAPTER", "/dev/cec")
+    print("CEC adapter: %s" % adapter)
+    if not os.path.exists(adapter):
+        # try common alternatives
+        found = None
+        for cand in ["/dev/cec", "/dev/cec0", "/dev/ttyACM0", "/dev/ttyUSB0"]:
+            if os.path.exists(cand):
+                found = cand
+                break
+        if found:
+            print("  WARNING: %s not found, but %s exists" % (adapter, found))
+            issues += 1
+        else:
+            print("  ERROR: no CEC adapter found at %s or common paths" % adapter)
+            issues += 1
+    else:
+        print("  OK: adapter exists")
+    if not os.access(adapter, os.R_OK | os.W_OK):
+        print("  WARNING: adapter not readable/writable (needs video group)")
+        issues += 1
+
+    # cec-client
+    print()
+    print("cec-client:")
+    try:
+        subprocess.run(["which", "cec-client"], capture_output=True, check=True)
+        print("  OK: cec-client installed")
+    except Exception:
+        print("  ERROR: cec-client not installed (apt-get install cec-utils)")
+        issues += 1
+
+    # ALSA audio
+    print()
+    print("ALSA audio:")
+    cards = _glob.glob("/proc/asound/card*")
+    if not cards:
+        print("  ERROR: no ALSA cards found")
+        issues += 1
+    else:
+        for card in sorted(cards):
+            try:
+                name = open(card + "/id").read().strip()
+            except Exception:
+                name = card.split("/")[-1]
+            pcm = card + "/pcm0p/sub0/status"
+            state = "unknown"
+            try:
+                for line in open(pcm):
+                    if line.startswith("state:"):
+                        state = line.split(":")[1].strip()
+                        break
+            except Exception:
+                pass
+            print("  %s: %s (PCM: %s)" % (name, card, state))
+
+    # Settings
+    print()
+    print("Settings:")
+    print("  channel_ids: %s" % settings.get("channel_ids"))
+    print("  auto_standby_minutes: %s (env: %s)" % (
+        settings.get("auto_standby_minutes"), os.environ.get("CEC_AUTO_STANDBY_MIN", "<not set>")))
+    print("  channel_rotate_videos: %s" % settings.get("channel_rotate_videos"))
+    print("  channel_rotate_minutes: %s" % settings.get("channel_rotate_minutes"))
+    print("  history_size: %s" % settings.get("history_size"))
+    print("  max_height: %s" % settings.get("max_height"))
+
+    # State file
+    print()
+    print("State file: %s" % STATE_FILE)
+    try:
+        with open(STATE_FILE) as f:
+            import json as _json
+            d = _json.load(f)
+        print("  OK: vol=%s mute=%s" % (d.get("vol"), d.get("mute")))
+    except FileNotFoundError:
+        print("  not present (will be created on first save)")
+    except Exception as e:
+        print("  ERROR: %s" % e)
+        issues += 1
+
+    # Temperature
+    print()
+    print("Temperature:")
+    try:
+        with open("/sys/class/thermal/thermal_zone0/temp") as f:
+            temp_c = int(f.read().strip()) / 1000
+        print("  %.1f C" % temp_c)
+        if temp_c > 75:
+            print("  WARNING: above throttle threshold (75 C)")
+            issues += 1
+        elif temp_c > 70:
+            print("  WARNING: above warn threshold (70 C)")
+            issues += 1
+    except Exception:
+        print("  could not read")
+
+    print()
+    if issues:
+        print("DOCTOR: %d issue(s) found" % issues)
+        return 1
+    print("DOCTOR: all checks passed")
+    return 0
+
+
 def _signal(signum, frame):
     stop.set()
 
 
 if __name__ == "__main__":
+    import sys
+    if "--doctor" in sys.argv:
+        sys.exit(doctor())
     signal.signal(signal.SIGTERM, _signal)
     signal.signal(signal.SIGINT, _signal)
     load()
