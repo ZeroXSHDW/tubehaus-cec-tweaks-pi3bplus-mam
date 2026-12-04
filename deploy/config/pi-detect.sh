@@ -10,10 +10,12 @@ log() { echo "[pi-detect] $*"; }
 PI_MODEL=$(cat /proc/device-tree/model 2>/dev/null | tr -d '\0' || echo "Unknown")
 export PI_MODEL
 
-# 2. Determine the Pi family (4, 5, zero2w, cm4, unknown)
+# 2. Determine the Pi family (4, 5, 3B+, zero2w, cm4, unknown)
 case "$PI_MODEL" in
-    *Raspberry*Pi*4*)      PI_FAMILY="pi4" ;;
     *Raspberry*Pi*5*)      PI_FAMILY="pi5" ;;
+    *Raspberry*Pi*4*)      PI_FAMILY="pi4" ;;
+    *Raspberry*Pi*3*Plus*) PI_FAMILY="pi3bp" ;;
+    *Raspberry*Pi*3*)      PI_FAMILY="pi3" ;;
     *Raspberry*Pi*Zero*2*) PI_FAMILY="zero2w" ;;
     *Compute*Module*4*)    PI_FAMILY="cm4" ;;
     *)                     PI_FAMILY="unknown" ;;

@@ -22,11 +22,12 @@ WORKDIR /app
 # Copy server code
 COPY server/ /app/server/
 
-# SABR runs under Deno (video streaming). Install Deno for amd64/arm64.
+# SABR runs under Deno (video streaming). Install Deno for amd64/arm64/armv7.
 ARG DENO_VERSION=1.46.3
 RUN case $(uname -m) in \
         x86_64) DENO_ARCH=x86_64-unknown-linux-gnu ;; \
         aarch64) DENO_ARCH=aarch64-unknown-linux-gnu ;; \
+        armv7l|armv7) DENO_ARCH=armv7-unknown-linux-gnueabihf ;; \
         *) echo "unsupported arch $(uname -m)"; exit 1 ;; \
     esac && \
     curl -fsSL "https://github.com/denoland/deno/releases/download/v${DENO_VERSION}/deno-${DENO_ARCH}.zip" \

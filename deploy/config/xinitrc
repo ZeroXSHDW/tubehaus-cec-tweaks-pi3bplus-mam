@@ -42,17 +42,22 @@ sleep 2
 # and fewer compositor features. Pi 5 / 8GB can use defaults.
 CHROMIUM_EXTRA_FLAGS="--js-flags=--max-old-space-size=256"
 case "$PI_FAMILY" in
+    pi5)
+        # Pi 5: can use more memory
+        CHROMIUM_EXTRA_FLAGS="--js-flags=--max-old-space-size=512"
+        ;;
     pi4)
         # Pi 4 (especially under-volted / 2GB): leaner heap, disable accessibility tree
         CHROMIUM_EXTRA_FLAGS="--js-flags=--max-old-space-size=128 --disable-renderer-accessibility"
         ;;
+    pi3bp|pi3)
+        # Pi 3 B+ / Pi 3: 1 GB RAM, ARMv7 32-bit, VideoCore IV. Smallest heap,
+        # disable GPU compositing (VC4 is weak), drop accessibility tree.
+        CHROMIUM_EXTRA_FLAGS="--js-flags=--max-old-space-size=64 --disable-renderer-accessibility --disable-gpu-compositing --disable-software-rasterizer"
+        ;;
     zero2w|cm4)
         # Zero 2 W / CM4: very lean
         CHROMIUM_EXTRA_FLAGS="--js-flags=--max-old-space-size=96 --disable-renderer-accessibility --disable-gpu-compositing"
-        ;;
-    pi5)
-        # Pi 5: can use more memory
-        CHROMIUM_EXTRA_FLAGS="--js-flags=--max-old-space-size=512"
         ;;
 esac
 

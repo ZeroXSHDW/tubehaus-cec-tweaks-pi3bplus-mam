@@ -1,8 +1,12 @@
-# TubeHaus Pi 4 Kiosk — Personal Preferences (PRIVATE)
+# TubeHaus Pi Kiosk — Personal Preferences (PRIVATE)
 
 This repo stores your **personal kiosk preferences** — channel list, theme, quality settings, CEC device name, etc. It is **not** the installable tweak set.
 
 The installable tweaks live in the public repo: **https://github.com/ZeroXSHDW/tubehaus**
+
+## Supported Pi models
+
+Pi 4, Pi 5, Pi 3 B+, Pi 3, Zero 2 W, CM4 — `deploy/config/pi-detect.sh` auto-detects the model, HDMI output name, ALSA card, and memory, then `deploy/config/xinitrc` applies per-family Chromium flags. The same config works on any Pi.
 
 ## Personal Preferences
 
@@ -45,7 +49,7 @@ Edit `user-config/preferences.env` for your setup:
 | **Now Playing API** | `cec_volume.py`, `tubehaus_ext/autoplay.js` | Extension sends now-playing info to bridge; dashboard displays title/channel/progress |
 | **Settings API** | `cec_volume.py` | GET/POST /settings: channel_ids, auto_standby_minutes, channel_rotate_videos/minutes, history_size, pending_channel; persisted to state file; auto_standby overrides CEC_AUTO_STANDBY_MIN env var at runtime |
 | **Channel Switch** | `cec_volume.py`, `autoplay.js`, `control-dashboard.html` | POST /channel/switch sets pending_channel; extension polls settings every 30s and switches; dashboard dropdown populates from bridge settings |
-| **Multi-Pi Support** | `deploy/config/pi-detect.sh`, `deploy/config/xinitrc` | Auto-detects Pi model (4/5/Zero 2 W/CM4), HDMI output name, ALSA card number; per-family Chromium heap/accessibility flags; same config works on any Pi |
+| **Multi-Pi Support** | `deploy/config/pi-detect.sh`, `deploy/config/xinitrc` | Auto-detects Pi model (4/5/3 B+/3/Zero 2 W/CM4), HDMI output name, ALSA card number; per-family Chromium heap/accessibility/gpu flags; same config works on any Pi |
 | **Frozen-Video Detection** | `deploy/config/kiosk_watchdog.sh` | check_video_progress() polls CEC bridge /status now_playing; restarts kiosk if same video doesn't advance for VIDEO_FROZEN_THRESHOLD (5 min) |
 | **PCM Card Detection** | `deploy/config/kiosk_watchdog.sh` | find_default_pcm_card() now prefers ALSA cards in RUNNING state over closed ones |
 | **QR Code** | `web/index.html` (public repo ZeroXSHDW/tubehaus-pi) | QR code button next to "나" (you) in top nav bar; modal shows current page URL scannable from phone |
@@ -424,14 +428,16 @@ Queue position, channel index, playback history, and volume/mute all persist in 
 
 ---
 
-## Full Pi 4 device setup
+## Full Pi device setup (Pi 4, Pi 5, Pi 3 B+, Pi 3, Zero 2 W, CM4)
 
 This section configures the entire kiosk device from scratch so it boots straight into TubeHaus playing the DJ ICEK channel, with CEC remote volume/track control and auto-recovery.
 
 ### Prerequisites
-- Raspberry Pi 4, HDMI-CEC TV, `cec-client` installed
+- Raspberry Pi 4 / Pi 5 / Pi 3 B+ / Pi 3 / Zero 2 W / CM4, HDMI-CEC TV, `cec-client` installed
 - TubeHaus running (Docker) at `http://localhost/`
 - Chromium installed
+
+> **Pi 3 B+ note:** Pi 3 B+ has 1 GB RAM and a VideoCore IV GPU. `xinitrc` automatically applies `--max-old-space-size=64 --disable-gpu-compositing` when it detects a Pi 3 family model. For best results also set `MAX_HEIGHT='480'` in `user-config/preferences.env` (720p YouTube can stutter on Pi 3 B+).
 
 ### 1. Auto-start X11 on login (`~/.bash_profile`)
 ```bash
@@ -540,4 +546,4 @@ docker logs tubehaus-tubehaus-1 -f | grep "live pull"
 
 ## License
 
-Matches upstream TubeHaus (MIT). This patchset is provided as-is for Pi 4 kiosk deployments.
+Matches upstream TubeHaus (MIT). This patchset is provided as-is for Pi kiosk deployments (Pi 4, Pi 5, Pi 3 B+, Pi 3, Zero 2 W, CM4).
