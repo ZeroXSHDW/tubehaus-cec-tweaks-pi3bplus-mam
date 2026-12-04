@@ -27,6 +27,7 @@ This repo contains **all modifications** from upstream TubeHaus (biolend83/tubeh
 | **Error Recovery** | `web/y/player.js`, `server/tubehaus_server.py` | 4 VOD / 6 live retries, native HLS fallback, 10s segment timeout |
 | **Connections** | `server/tubehaus_server.py` | GVPool 16/host, gv_fetch 5 retries, keep-alive 60s |
 | **Docker** | `docker-compose.yml` | HT_WARP=0, DNS override, local server.py mount |
+| **Device Config** | `deploy/config/` | xinitrc, bash_profile, asoundrc, kiosk_watchdog.sh, tubehaus env + docker-compose examples |
 
 ---
 
@@ -39,7 +40,14 @@ tubehaus-cec-tweaks/
 ├── setup-hdmi-audio.sh            # HDMI audio setup (run on boot / manually)
 ├── docker-compose.yml             # Docker overrides (DNS, WARP, volume mount)
 ├── deploy/
-│   └── tubehaus-cec-volume.service# systemd unit for the CEC bridge
+│   ├── tubehaus-cec-volume.service# systemd unit for the CEC bridge
+│   └── config/                    # Full Pi kiosk device configuration
+│       ├── xinitrc                # X11 + openbox + Chromium kiosk (DJ ICEK channel)
+│       ├── bash_profile           # startx on tty1 login
+│       ├── asoundrc               # ALSA default = HDMI (card 1)
+│       ├── kiosk_watchdog.sh      # Monitors X11, Chromium, audio, CEC, TubeHaus
+│       ├── tubehaus.env.example   # TubeHaus server environment (.env)
+│       └── tubehaus-docker-compose.example  # TubeHaus docker-compose.yml example
 ├── server/
 │   ├── sabr/
 │   │   └── sabr.mjs               # SABR token handling, retries, captions
@@ -257,6 +265,71 @@ CEC_KEY_MAP={"0x44":"volume_up","0x45":"volume_down","0x46":"mute_toggle"}
 First, run with `CEC_DEBUG=1` and press each remote button; the journal/log (`/home/user/cec_volume.log`) prints every received TRAFFIC line and any unmapped operand. Add the observed codes to `CEC_KEY_MAP` and restart the service.
 
 `track_next` / `track_prev` advance or go back one video in the channel playlist and are exposed via `http://127.0.0.1:8765/volume` (cleared after each read).
+
+---
+
+## Full Pi 4 device setup
+
+This section configures the entire kiosk device from scratch so it boots straight into TubeHaus playing the DJ ICEK channel, with CEC remote volume/track control and auto-recovery.
+
+### Prerequisites
+- Raspberry Pi 4, HDMI-CEC TV, `cec-client` installed
+- TubeHaus running (Docker) at `http://localhost/`
+- Chromium installed
+
+### 1. Auto-start X11 on login (`~/.bash_profile`)
+```bash
+cp tubehaus-cec-tweaks/deploy/config/bash_profile ~/.bash_profile
+```
+Logs into tty1 → starts X11 → runs `~/.xinitrc`.
+
+### 2. Kiosk session (`~/.xinitrc`)
+```bash
+cp tubehaus-cec-tweaks/deploy/config/xinitrc ~/.xinitrc
+chmod +x ~/.xinitrc
+```
+Disables screen blanking, hides cursor, sets 720p output, sets HDMI PCM to 100%, launches openbox, then execs Chromium in kiosk mode on the **DJ ICEK channel** (`--app=http://localhost/channel/UCtqJjb-miZrlCYrQq4iXfgQ`) loading the AutoPlay extension from `/home/user/tubehaus_ext`.
+
+### 3. ALSA audio → HDMI (`~/.asoundrc`)
+```bash
+cp tubehaus-cec-tweaks/deploy/config/asoundrc ~/.asoundrc
+```
+Default ALSA device = HDMI (card 1, vc4hdmi0). Run `setup-hdmi-audio.sh` on boot to set the HDMI sink as default at 100%.
+
+### 4. CEC volume bridge (systemd)
+```bash
+sudo cp tubehaus-cec-tweaks/cec_volume.py /home/user/cec_volume.py
+sudo cp tubehaus-cec-tweaks/deploy/tubehaus-cec-volume.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now tubehaus-cec-volume.service
+# verify
+curl http://localhost:8765/volume   # {"vol": 80, "mute": false, "track": null}
+curl http://localhost:8765/health   # {"ok": true, ...}
+```
+
+### 5. Kiosk watchdog (`/home/user/kiosk_watchdog.sh`)
+```bash
+cp tubehaus-cec-tweaks/deploy/config/kiosk_watchdog.sh /home/user/kiosk_watchdog.sh
+chmod +x /home/user/kiosk_watchdog.sh
+```
+Monitors X11, Chromium, audio playback, CEC bridge and TubeHaus; restarts anything that dies. Started by the autologin session alongside X11.
+
+### 6. TubeHaus server config
+```bash
+cp tubehaus-cec-tweaks/deploy/config/tubehaus.env.example /home/user/tubehaus/.env
+cp tubehaus-cec-tweaks/deploy/config/tubehaus-docker-compose.example /home/user/tubehaus/docker-compose.yml
+```
+Edit `.env` for your site/ports. Key Pi 4 settings already applied: `TUBEHAUS_MAX_HEIGHT=720`, `TUBEHAUS_PREFETCH=2`, `TUBEHAUS_AUTH=none`.
+
+### 7. Extension
+```bash
+cp tubehaus-cec-tweaks/tubehaus_ext/autoplay.js /home/user/tubehaus_ext/autoplay.js
+cp tubehaus-cec-tweaks/tubehaus_ext/manifest.json /home/user/tubehaus_ext/manifest.json
+```
+Chromium is launched with `--load-extension=/home/user/tubehaus_ext`.
+
+### Result
+On boot the Pi: logs in to tty1 → starts X11/openbox → launches Chromium kiosk on the DJ ICEK channel → AutoPlay extension plays the most-viewed DJ ICEK videos, cycling channels → TV remote volume/next/prev keys controlled via `cec_volume.py:8765` → watchdog keeps everything alive.
 
 ---
 

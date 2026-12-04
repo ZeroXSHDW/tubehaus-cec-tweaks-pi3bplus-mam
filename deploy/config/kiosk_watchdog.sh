@@ -1,0 +1,259 @@
+#!/bin/bash
+# Watchdog to ensure chromium kiosk, X11, audio, and CEC volume stay running
+
+LOG_FILE="/home/user/kiosk_watchdog.log"
+
+log() {
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "$LOG_FILE"
+}
+
+# Function to setup HDMI audio
+setup_audio() {
+    log "Setting up HDMI audio..."
+
+    # No PulseAudio/PipeWire on this kiosk: the default ALSA device is HDMI
+    # (card 1, vc4hdmi0) via ~/.asoundrc. vc4hdmi has no hardware mixer, so
+    # amixer is a harmless no-op; audio volume is software-controlled.
+    amixer -c 1 sset 'PCM' 100% unmute 2>/dev/null || true
+    log "HDMI audio configured (ALSA card 1)"
+}
+
+# Function to check if X11 is running
+check_x11() {
+    pgrep -f "X.*:0" > /dev/null
+}
+
+# Function to check if chromium is running
+check_chromium() {
+    pgrep -f "chromium.*kiosk" > /dev/null
+}
+
+# Thermal throttling configuration
+THERMAL_WARN=70000      # 70°C - warn
+THERMAL_THROTTLE=75000  # 75°C - reduce quality
+THERMAL_CRITICAL=80000  # 80°C - aggressive quality reduction
+
+# Function to get CPU temperature (millidegrees Celsius)
+get_cpu_temp() {
+    cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo 0
+}
+
+# Function to reduce video quality via TubeHaus thermal API
+reduce_quality() {
+    local target_quality="$1"
+    log "THERMAL: Reducing quality to ${target_quality}p"
+    curl -s "http://localhost/api/p/thermal/quality?q=$target_quality" \
+        --max-time 5 2>/dev/null || log "THERMAL: Failed to reduce quality via API"
+}
+
+# Function to check thermal state and throttle if needed
+check_thermal() {
+    local temp
+    temp=$(get_cpu_temp)
+    [ "$temp" -eq 0 ] && return 0  # No thermal zone, skip
+    
+    if [ "$temp" -ge $THERMAL_CRITICAL ]; then
+        log "THERMAL CRITICAL: ${temp}°C - forcing 480p"
+        reduce_quality "480"
+    elif [ "$temp" -ge $THERMAL_THROTTLE ]; then
+        log "THERMAL THROTTLE: ${temp}°C - reducing to 720p"
+        reduce_quality "720"
+    elif [ "$temp" -ge $THERMAL_WARN ]; then
+        log "THERMAL WARN: ${temp}°C - monitoring"
+    fi
+}
+
+# Function to check if tubehaus is accessible
+check_tubehaus() {
+    curl -s -f -o /dev/null -H "Accept: text/html" http://localhost/channel/UCtqJjb-miZrlCYrQq4iXfgQ --max-time 5
+}
+
+# Function to check if HDMI audio is playing (card 1 PCM RUNNING)
+check_audio_playing() {
+    local st
+    st=$(cat /proc/asound/card1/pcm0p/sub0/status 2>/dev/null | grep -o "^state: [A-Z]*")
+    [ "$st" = "state: RUNNING" ]
+}
+
+# Function to check CEC volume bridge
+check_cec_bridge() {
+    local vol_data
+    vol_data=$(curl -s -f http://localhost:8765/volume --max-time 3 2>/dev/null) || return 1
+    echo "$vol_data" | grep -q '"vol"' || return 1
+    return 0
+}
+
+# Function to get CEC volume state
+get_cec_volume() {
+    curl -s http://localhost:8765/volume --max-time 3 2>/dev/null | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    print(d.get('vol', 0), d.get('mute', False))
+except:
+    print('0', 'False')
+"
+}
+
+# Function to check if CEC volume is sane (not muted/zero when playing)
+check_cec_volume_sane() {
+    local vol mute
+    read vol mute < <(get_cec_volume)
+    # If audio is playing but CEC volume is 0 or muted, something's wrong
+    if check_audio_playing; then
+        if [ "$vol" -eq 0 ] || [ "$mute" = "True" ]; then
+            log "WARNING: Audio playing but CEC volume=$vol mute=$mute"
+            return 1
+        fi
+    fi
+    return 0
+}
+
+# Function to restart CEC volume bridge
+restart_cec_bridge() {
+    log "Restarting CEC volume bridge..."
+    systemctl restart tubehaus-cec-volume 2>/dev/null || true
+    sleep 3
+}
+
+# Function to restart the whole kiosk session (X11 + Chromium)
+restart_session() {
+    log "RESTARTING kiosk session (frozen or dead)..."
+    pkill -f "chromium.*kiosk" 2>/dev/null
+    pkill -f "X.*:0" 2>/dev/null
+    sleep 2
+    start_kiosk
+    sleep 8
+    setup_audio
+}
+
+# Function to start X11 + Chromium
+start_kiosk() {
+    log "Starting kiosk (X11 + Chromium)..."
+    export DISPLAY=:0
+    export XAUTHORITY=/home/user/.Xauthority
+    
+    # Kill any existing X on :0
+    pkill -f "X.*:0" 2>/dev/null
+    sleep 1
+    
+    # Start X11
+    startx &
+}
+
+# Initial setup
+log "=== Kiosk Watchdog Started ==="
+setup_audio
+
+# Wait for tubehaus to be ready
+log "Waiting for TubeHaus to be ready..."
+for i in {1..60}; do
+    if check_tubehaus; then
+        log "TubeHaus is ready"
+        break
+    fi
+    sleep 2
+done
+
+# Wait for CEC bridge to be ready
+log "Waiting for CEC volume bridge..."
+for i in {1..30}; do
+    if check_cec_bridge; then
+        vol=$(get_cec_volume | awk '{print $1}')
+        mute=$(get_cec_volume | awk '{print $2}')
+        log "CEC bridge ready: vol=$vol mute=$mute"
+        break
+    fi
+    sleep 2
+done
+
+# Start kiosk if not running
+if ! check_x11 || ! check_chromium; then
+    start_kiosk
+    sleep 5
+    setup_audio
+fi
+
+# Main loop
+CHECK_INTERVAL=5
+AUDIO_FROZEN_THRESHOLD=180   # 3 min of silent audio while Chromium up = frozen
+CEC_CHECK_INTERVAL=60        # Check CEC bridge every 60s
+audio_silent_since=0
+last_check=0
+last_cec_check=0
+last_thermal_check=0
+cec_failures=0
+
+while true; do
+    now=$(date +%s)
+    
+    # Check X11
+    if ! check_x11; then
+        log "X11 not running, restarting..."
+        restart_session
+        sleep 8
+        continue
+    fi
+    
+    # Check Chromium
+    if ! check_chromium; then
+        log "Chromium not running, restarting..."
+        restart_session
+        sleep 8
+        continue
+    fi
+    
+    # Check audio: if Chromium up but audio silent too long, the kiosk is frozen
+    if check_audio_playing; then
+        audio_silent_since=0
+    else
+        if [ "$audio_silent_since" -eq 0 ]; then
+            audio_silent_since=$now
+        elif [ $((now - audio_silent_since)) -ge $AUDIO_FROZEN_THRESHOLD ]; then
+            log "Audio silent for $AUDIO_FROZEN_THRESHOLD s with Chromium up: kiosk appears frozen, restarting..."
+            restart_session
+            audio_silent_since=0
+            sleep 8
+            continue
+        fi
+    fi
+    
+    # Check CEC volume bridge periodically
+    if [ $((now - last_cec_check)) -ge $CEC_CHECK_INTERVAL ]; then
+        if ! check_cec_bridge; then
+            cec_failures=$((cec_failures + 1))
+            log "CEC bridge check failed ($cec_failures/3)"
+            if [ $cec_failures -ge 3 ]; then
+                restart_cec_bridge
+                cec_failures=0
+            fi
+        else
+            cec_failures=0
+            # Verify volume is sane when audio playing
+            if ! check_cec_volume_sane; then
+                log "CEC volume appears stale, restarting bridge..."
+                restart_cec_bridge
+            else
+                vol=$(get_cec_volume | awk '{print $1}')
+                mute=$(get_cec_volume | awk '{print $2}')
+                log "CEC OK: vol=$vol mute=$mute"
+            fi
+        fi
+        last_cec_check=$now
+    fi
+    
+    # Check thermal state every 30 seconds
+    if [ $((now - last_thermal_check)) -ge 30 ]; then
+        check_thermal
+        last_thermal_check=$now
+    fi
+    
+    # Check TubeHaus (log only) and re-apply audio periodically
+    if [ $((now - last_check)) -ge 30 ]; then
+        check_tubehaus || log "TubeHaus not accessible (will recover on its own)"
+        setup_audio
+        last_check=$now
+    fi
+    
+    sleep $CHECK_INTERVAL
+done

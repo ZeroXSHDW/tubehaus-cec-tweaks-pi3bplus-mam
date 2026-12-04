@@ -1,6 +1,5 @@
 [Unit]
 Description=TubeHaus CEC Volume Bridge
-Documentation=file:///usr/share/doc/tubehaus-cec-tweaks/README.md
 After=network-online.target sound.target
 Wants=network-online.target
 
@@ -8,21 +7,17 @@ Wants=network-online.target
 Type=simple
 User=user
 WorkingDirectory=/home/user
-# The upgraded bridge (cec_volume.py): cec-client -> HDMI-CEC volume keys ->
-# software volume exposed on http://127.0.0.1:8765/volume for the TubeHaus
-# AutoPlay extension. Env overrides (CEC_PORT, CEC_STEP, CEC_DEFAULT_VOL,
-# CEC_STATE_FILE, CEC_LOG_FILE, CEC_NAME, CEC_HANDLE_POWER) are read from
-# /etc/default/tubehaus-cec-volume if present.
-ExecStartPre=/bin/sleep 5
 ExecStart=/usr/bin/python3 /home/user/cec_volume.py
 Restart=always
 RestartSec=10
-# CEC device access (/dev/cec)
-SupplementaryGroups=video render
 StandardOutput=journal
 StandardError=journal
-# Log to file as well (see CEC_LOG_FILE default /home/user/cec_volume.log)
-ReadWritePaths=/home/user
+
+# Ensure CEC device access
+SupplementaryGroups=video render
+
+# Wait for HDMI/CEC to be ready and port to be free
+ExecStartPre=/bin/sleep 5
 
 [Install]
 WantedBy=multi-user.target

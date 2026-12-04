@@ -1,0 +1,80 @@
+#!/bin/sh
+# TubeHaus kiosk: X11 + openbox + chromium (kiosk, autoplay via extension).
+# Recovery: if chromium or X exits, the autologin getty on tty1 respawns this
+# whole session (see /home/user/.bash_profile -> startx).
+
+# Disable screen blanking / DPMS
+xset s off
+xset -dpms
+xset s noblank
+
+# Hide the mouse cursor (kiosk)
+xsetroot -cursor_name none 2>/dev/null || true
+
+# Render at 720p (the videos are capped at 720p H.264): the Pi 4 then composites
+# 720p instead of upscaling to 1080p, and the TV's own scaler does the 720p->1080p
+# for free. This cuts the Chromium compositor cost (the under-volted Pi is stuck at
+# 600 MHz, so every bit of compositing headroom helps). 1080p: comment this out.
+xrandr --output HDMI-1 --mode 1280x720 2>/dev/null || true
+
+# Audio: the default ALSA device is HDMI (card 1) via ~/.asoundrc.
+# vc4hdmi exposes no hardware mixer, so this is a harmless no-op there.
+amixer -c 1 sset 'PCM' 100% unmute 2>/dev/null || true
+
+# Start openbox window manager
+openbox-session &
+
+# CEC volume bridge: TV remote volume keys over HDMI -> software volume.
+# Managed by systemd (tubehaus-cec-volume.service) so there is exactly one
+# instance bound to :8765. Do not start a second instance here.
+
+# Wait for openbox to start
+sleep 2
+
+# Start chromium in kiosk mode. The TubeHaus AutoPlay extension autoplays the
+# DJ ICEK channel and advances to the next video. exec so that a crash ends the
+# session and getty respawns it.
+# Launch the real binary directly (not the /usr/bin/chromium wrapper): the wrapper
+# sources /etc/chromium.d/00-rpi-vars which adds --force-renderer-accessibility,
+# a continuous accessibility-tree build that wastes CPU/power on this under-volted
+# Pi. We add the wrapper's other flags (--use-angle=gles, --enable-remote-extensions)
+# ourselves and drop --force-renderer-accessibility.
+exec /usr/lib/chromium/chromium \
+    --kiosk \
+    --use-angle=gles \
+    --enable-remote-extensions \
+    --no-first-run \
+    --no-default-browser-check \
+    --disable-infobars \
+    --disable-session-crashed-bubble \
+    --disable-translate \
+    --disable-component-extensions-with-background-pages \
+    --disable-background-networking \
+    --disable-background-timer-throttling \
+    --disable-renderer-backgrounding \
+    --disable-device-discovery-notifications \
+    --disable-features=TranslateUI \
+    --disable-ipc-flooding-protection \
+    --enable-features=OverlayScrollbar \
+    --force-device-scale-factor=1 \
+    --start-fullscreen \
+    --app=http://localhost/channel/UCtqJjb-miZrlCYrQq4iXfgQ \
+    --window-size=1280,720 \
+    --window-position=0,0 \
+    --autoplay-policy=no-user-gesture-required \
+    --load-extension=/home/user/tubehaus_ext \
+    --password-store=basic \
+    --disable-sync \
+    --metrics-recording-only \
+    --no-service-autorun \
+    --disable-domain-reliability \
+    --disable-client-side-phishing-detection \
+    --check-for-update-interval=31536000 \
+    --disk-cache-size=33554432 \
+    --media-cache-size=100663296 \
+    --renderer-process-limit=1 \
+    --js-flags="--max-old-space-size=128" \
+    --disable-gpu-memory-buffer-video-frames \
+    --enable-zero-copy \
+    --use-gl=egl \
+    --enable-hardware-overlays
