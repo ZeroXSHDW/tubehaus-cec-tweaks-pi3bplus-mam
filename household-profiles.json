@@ -1,7 +1,87 @@
 {
   "profiles": [
-    {"id":"michael-adam","name":"Michael Adam Moran","dob":"2023-08-22","channels":["Super Simple Songs - Kids Songs","Tractor Ted","Ms Rachel - Toddler Learning Videos","KidsFirstTV","CBeebies","Thomas & Friends","Preschool Prep Company","John Deere Kids","Bounce Patrol - Kids Songs","Blippi - Educational Videos for Kids","The Wiggles","Finny The Shark","Handyman Hal","Tayo the Little Bus","Netflix Jr.","Pip and Posy - Official Channel","Vooks - Stories and Read Alouds for Kids","Como Kids TV - Cartoon Videos for Kids","The Kiboomers - Kids Music Channel","Super Simple Storytime","Ms. Monica","Ms Moni - Toddler Learning Videos","Numberblocks","Little Marvel Kids","Colourblocks","The Bumble Nums","Shaun the Sheep Official","Noodle & Pals","Jack Hartmann Kids Music Channel","Bluey - Official Channel","Pok Pok — Low Stimulation Learning Videos for Kids","Bob The Builder US","Toddler Fun Learning","Blippi Wonders - Educational Cartoons for Kids","Alphablocks","RTÉ KIDSjr","Busy Beavers - Kids Learn ABCs 123s & More","Yogapalooza with Bari Koral","Super Simple TV - Kids Shows & Cartoons","The Singing Walrus - English Songs For Kids","Tora the Teacher","Gecko's Garage - Trucks For Children","Hey Duggee Official","First Toons","Ms Apple 🍎","Peter Rabbit","Sesame Street","Super Simple ABCs","Postman Pat Official","twentytrucks","Learning Literacy - Kids Reading & Phonics","KidsTV123","Meekah - Educational Videos for Kids","Super Simple Play with Caitie!","Mr Tumble and Friends","Tractor Tom - Official Channel"]},
-    {"id":"jacqueline","name":"Jacqueline Moran","channels":[]},
-    {"id":"michael-snr","name":"Michael Moran Snr.","channels":[]}
+    {
+      "id": "michael-adam",
+      "name": "Michael Adam Moran",
+      "dob": "2023-08-22",
+      "channels": [
+        "Super Simple Songs - Kids Songs",
+        "Tractor Ted",
+        "Ms Rachel - Toddler Learning Videos",
+        "KidsFirstTV",
+        "CBeebies",
+        "Thomas & Friends",
+        "Preschool Prep Company",
+        "John Deere Kids",
+        "Bounce Patrol - Kids Songs",
+        "Blippi - Educational Videos for Kids",
+        "The Wiggles",
+        "Finny The Shark",
+        "Handyman Hal",
+        "Tayo the Little Bus",
+        "Netflix Jr.",
+        "Pip and Posy - Official Channel",
+        "Vooks - Stories and Read Alouds for Kids",
+        "Como Kids TV - Cartoon Videos for Kids",
+        "The Kiboomers - Kids Music Channel",
+        "Super Simple Storytime",
+        "Ms. Monica",
+        "Ms Moni - Toddler Learning Videos",
+        "Numberblocks",
+        "Little Marvel Kids",
+        "Colourblocks",
+        "The Bumble Nums",
+        "Shaun the Sheep Official",
+        "Noodle & Pals",
+        "Jack Hartmann Kids Music Channel",
+        "Bluey - Official Channel",
+        "Pok Pok \u2014 Low Stimulation Learning Videos for Kids",
+        "Bob The Builder US",
+        "Toddler Fun Learning",
+        "Blippi Wonders - Educational Cartoons for Kids",
+        "Alphablocks",
+        "RT\u00c9 KIDSjr",
+        "Busy Beavers - Kids Learn ABCs 123s & More",
+        "Yogapalooza with Bari Koral",
+        "Super Simple TV - Kids Shows & Cartoons",
+        "The Singing Walrus - English Songs For Kids",
+        "Tora the Teacher",
+        "Gecko's Garage - Trucks For Children",
+        "Hey Duggee Official",
+        "First Toons",
+        "Ms Apple \ud83c\udf4e",
+        "Peter Rabbit",
+        "Sesame Street",
+        "Super Simple ABCs",
+        "Postman Pat Official",
+        "twentytrucks",
+        "Learning Literacy - Kids Reading & Phonics",
+        "KidsTV123",
+        "Meekah - Educational Videos for Kids",
+        "Super Simple Play with Caitie!",
+        "Mr Tumble and Friends",
+        "Tractor Tom - Official Channel"
+      ]
+    },
+    {
+      "id": "jacqueline",
+      "name": "Jacqueline Moran",
+      "channels": [
+        "The Chase",
+        "RSA driving",
+        "driving instructor",
+        "therapy"
+      ]
+    },
+    {
+      "id": "michael-snr",
+      "name": "Michael Moran Snr.",
+      "channels": [
+        "Irish construction",
+        "building construction",
+        "western movies",
+        "action movies"
+      ]
+    }
   ]
 }
