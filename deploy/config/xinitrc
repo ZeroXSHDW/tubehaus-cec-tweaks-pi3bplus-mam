@@ -2,6 +2,13 @@
 # TubeHaus kiosk: X11 + openbox + chromium (kiosk, autoplay via extension).
 # Recovery: if chromium or X exits, the autologin getty on tty1 respawns this
 # whole session (see /home/user/.bash_profile -> startx).
+# Multi-Pi: sources deploy/config/pi-detect.sh to auto-detect Pi model,
+# HDMI output name, and ALSA card number so the same config works on Pi 4,
+# Pi 5, Zero 2 W, CM4, etc.
+
+# ---- Pi model detection (multi-Pi support) ----
+PI_DETECT="/home/user/tubehaus-cec-tweaks/deploy/config/pi-detect.sh"
+[ -f "$PI_DETECT" ] && . "$PI_DETECT"
 
 # Disable screen blanking / DPMS
 xset s off
@@ -11,15 +18,15 @@ xset s noblank
 # Hide the mouse cursor (kiosk)
 xsetroot -cursor_name none 2>/dev/null || true
 
-# Render at 720p (the videos are capped at 720p H.264): the Pi 4 then composites
-# 720p instead of upscaling to 1080p, and the TV's own scaler does the 720p->1080p
-# for free. This cuts the Chromium compositor cost (the under-volted Pi is stuck at
-# 600 MHz, so every bit of compositing headroom helps). 1080p: comment this out.
-xrandr --output HDMI-1 --mode 1280x720 2>/dev/null || true
+# Render at 720p (the videos are capped at 720p H.264): composites 720p instead of
+# upscaling to 1080p, cutting the Chromium compositor cost. Uses detected HDMI output.
+if [ -n "$HDMI_OUTPUT" ]; then
+    xrandr --output "$HDMI_OUTPUT" --mode 1280x720 2>/dev/null || true
+fi
 
-# Audio: the default ALSA device is HDMI (card 1) via ~/.asoundrc.
-# vc4hdmi exposes no hardware mixer, so this is a harmless no-op there.
-amixer -c 1 sset 'PCM' 100% unmute 2>/dev/null || true
+# Audio: the default ALSA device is HDMI via ~/.asoundrc. vc4hdmi exposes no
+# hardware mixer, so amixer is a harmless no-op there. Uses detected ALSA card.
+amixer -c "$ALSA_CARD" sset 'PCM' 100% unmute 2>/dev/null || true
 
 # Start openbox window manager
 openbox-session &
@@ -30,6 +37,24 @@ openbox-session &
 
 # Wait for openbox to start
 sleep 2
+
+# Pi-specific Chromium flags: under-volted / lower-RAM Pis need smaller heaps
+# and fewer compositor features. Pi 5 / 8GB can use defaults.
+CHROMIUM_EXTRA_FLAGS="--js-flags=--max-old-space-size=256"
+case "$PI_FAMILY" in
+    pi4)
+        # Pi 4 (especially under-volted / 2GB): leaner heap, disable accessibility tree
+        CHROMIUM_EXTRA_FLAGS="--js-flags=--max-old-space-size=128 --disable-renderer-accessibility"
+        ;;
+    zero2w|cm4)
+        # Zero 2 W / CM4: very lean
+        CHROMIUM_EXTRA_FLAGS="--js-flags=--max-old-space-size=96 --disable-renderer-accessibility --disable-gpu-compositing"
+        ;;
+    pi5)
+        # Pi 5: can use more memory
+        CHROMIUM_EXTRA_FLAGS="--js-flags=--max-old-space-size=512"
+        ;;
+esac
 
 # Start chromium in kiosk mode. The TubeHaus AutoPlay extension autoplays the
 # DJ ICEK channel and advances to the next video. exec so that a crash ends the
@@ -43,6 +68,7 @@ exec /usr/lib/chromium/chromium \
     --kiosk \
     --use-angle=gles \
     --enable-remote-extensions \
+    $CHROMIUM_EXTRA_FLAGS \
     --no-first-run \
     --no-default-browser-check \
     --disable-infobars \
@@ -73,7 +99,6 @@ exec /usr/lib/chromium/chromium \
     --disk-cache-size=33554432 \
     --media-cache-size=100663296 \
     --renderer-process-limit=1 \
-    --js-flags="--max-old-space-size=128" \
     --disable-gpu-memory-buffer-video-frames \
     --enable-zero-copy \
     --use-gl=egl \

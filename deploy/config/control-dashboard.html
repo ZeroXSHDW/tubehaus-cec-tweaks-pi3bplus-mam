@@ -256,6 +256,13 @@
     <button class="danger" onclick="powerOff()">TV Standby</button>
     <button onclick="inputSwitch()">Switch Input to Pi</button>
   </div>
+  <div class="vol-group" style="margin-top: 10px">
+    <label style="font-size:0.8rem;color:#94a3b8">Channel:</label>
+    <select id="channelSelect" style="flex:1;padding:8px;border-radius:6px;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.14);color:#e2e8f0">
+      <option value="UCtqJjb-miZrlCYrQq4iXfgQ">DJ ICEK</option>
+    </select>
+    <button class="small" onclick="switchChannel()" style="margin-left:8px">Go</button>
+  </div>
 </div>
 
 <!-- TV Remote Navigation -->
@@ -408,6 +415,17 @@
   setInterval(fetchStatus, 3000);
   setInterval(fetchNowPlaying, 5000);
   setInterval(fetchVpnStatus, 10000);
+
+  function switchChannel() {
+    var sel = document.getElementById('channelSelect');
+    var ch = sel.value;
+    if (!ch) return;
+    fetch(BASE + '/action/home', { method: 'POST', cache: 'no-store' })
+      .then(function () {
+        window.location.href = 'http://localhost/channel/' + ch;
+      })
+      .catch(function () {});
+  }
 </script>
 
 </body>
