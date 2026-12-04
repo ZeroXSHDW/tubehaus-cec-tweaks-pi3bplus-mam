@@ -265,6 +265,55 @@
   </div>
 </div>
 
+<!-- Settings -->
+<div class="card">
+  <h2>&#9881; Settings</h2>
+  <div class="status-row">
+    <div class="status-item" style="min-width: 200px">
+      <div class="label">Auto Standby (min)</div>
+      <input type="number" id="stbyInput" min="0" step="1" style="width:100%;padding:8px;border-radius:6px;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.14);color:#e2e8f0" placeholder="0=off">
+    </div>
+    <div class="status-item" style="min-width: 200px">
+      <div class="label">Rotate Videos</div>
+      <input type="number" id="rotVidInput" min="0" step="1" style="width:100%;padding:8px;border-radius:6px;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.14);color:#e2e8f0" placeholder="0=off">
+    </div>
+    <div class="status-item" style="min-width: 200px">
+      <div class="label">Rotate Minutes</div>
+      <input type="number" id="rotMinInput" min="0" step="1" style="width:100%;padding:8px;border-radius:6px;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.14);color:#e2e8f0" placeholder="0=off">
+    </div>
+    <div class="status-item" style="min-width: 200px">
+      <div class="label">History Size</div>
+      <input type="number" id="histInput" min="0" step="1" style="width:100%;padding:8px;border-radius:6px;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.14);color:#e2e8f0" placeholder="50">
+    </div>
+  </div>
+  <div style="margin-top: 10px">
+    <div class="label" style="font-size:0.8rem;color:#94a3b8;margin-bottom:6px">Channel IDs (comma-separated)</div>
+    <textarea id="channelIdsInput" rows="2" style="width:100%;padding:8px;border-radius:6px;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.14);color:#e2e8f0;resize:vertical"></textarea>
+  </div>
+  <div class="btn-group btn-grid-2" style="margin-top: 10px">
+    <button class="small" onclick="saveSettings()">Save Settings</button>
+    <button class="small" onclick="loadSettings()">Reload</button>
+  </div>
+</div>
+
+<!-- Sleep Timer -->
+<div class="card">
+  <h2>&#9200; Sleep Timer</h2>
+  <div class="status-row">
+    <div class="status-item" style="min-width: 150px">
+      <div class="label">Minutes</div>
+      <input type="number" id="sleepMinInput" min="1" step="1" style="width:100%;padding:8px;border-radius:6px;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.14);color:#e2e8f0" placeholder="30">
+    </div>
+  </div>
+  <div class="btn-group btn-grid-2" style="margin-top: 10px">
+    <button class="small" onclick="startSleepTimer()">Start</button>
+    <button class="small" onclick="stopSleepTimer()">Stop</button>
+  </div>
+  <div style="margin-top: 8px">
+    <div id="sleepTimerDisplay" style="font-size:0.8rem;color:#94a3b8">Timer not running</div>
+  </div>
+</div>
+
 <!-- TV Remote Navigation -->
 <div class="card nav-card">
   <h2>&#128423; TV Remote Navigation</h2>
@@ -413,10 +462,12 @@
   fetchNowPlaying();
   fetchVpnStatus();
   fetchChannels();
+  loadSettings();
   setInterval(fetchStatus, 3000);
   setInterval(fetchNowPlaying, 5000);
   setInterval(fetchVpnStatus, 10000);
   setInterval(fetchChannels, 30000);
+  setInterval(loadSettings, 30000);
 
   function fetchChannels() {
     fetch(BASE + '/settings', { cache: 'no-store' })
@@ -446,6 +497,85 @@
         fetchStatus();
       })
       .catch(function () {});
+  }
+
+  function loadSettings() {
+    fetch(BASE + '/settings', { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (d) {
+        var s = d.settings || {};
+        document.getElementById('stbyInput').value = s.auto_standby_minutes || '';
+        document.getElementById('rotVidInput').value = s.channel_rotate_videos || '';
+        document.getElementById('rotMinInput').value = s.channel_rotate_minutes || '';
+        document.getElementById('histInput').value = s.history_size || '';
+        document.getElementById('channelIdsInput').value = Array.isArray(s.channel_ids) ? s.channel_ids.join(', ') : '';
+      })
+      .catch(function () {});
+  }
+
+  function saveSettings() {
+    var stby = document.getElementById('stbyInput').value;
+    var rotVid = document.getElementById('rotVidInput').value;
+    var rotMin = document.getElementById('rotMinInput').value;
+    var hist = document.getElementById('histInput').value;
+    var chStr = document.getElementById('channelIdsInput').value;
+    var body = {};
+    if (stby !== '') body.auto_standby_minutes = parseInt(stby, 10);
+    if (rotVid !== '') body.channel_rotate_videos = parseInt(rotVid, 10);
+    if (rotMin !== '') body.channel_rotate_minutes = parseInt(rotMin, 10);
+    if (hist !== '') body.history_size = parseInt(hist, 10);
+    if (chStr !== '') {
+      body.channel_ids = chStr.split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s.length > 0; });
+    }
+    api('POST', '/settings', body)
+      .then(function () { loadSettings(); })
+      .catch(function () {});
+  }
+
+  // Sleep timer
+  var sleepTimerId = null;
+  var sleepSecondsLeft = 0;
+
+  function updateSleepDisplay() {
+    var el = document.getElementById('sleepTimerDisplay');
+    if (sleepTimerId === null) {
+      el.textContent = 'Timer not running';
+      return;
+    }
+    var m = Math.floor(sleepSecondsLeft / 60);
+    var s = sleepSecondsLeft % 60;
+    el.textContent = 'TV standby in ' + m + 'm ' + s + 's';
+  }
+
+  function startSleepTimer() {
+    if (sleepTimerId !== null) return;
+    var min = parseInt(document.getElementById('sleepMinInput').value, 10);
+    if (!min || min < 1) return;
+    sleepSecondsLeft = min * 60;
+    updateSleepDisplay();
+    sleepTimerId = setInterval(function () {
+      sleepSecondsLeft--;
+      updateSleepDisplay();
+      if (sleepSecondsLeft <= 0) {
+        clearInterval(sleepTimerId);
+        sleepTimerId = null;
+        sleepSecondsLeft = 0;
+        updateSleepDisplay();
+        api('POST', '/power/off').then(function () {
+          el = document.getElementById('sleepTimerDisplay');
+          el.textContent = 'TV standby sent';
+        });
+      }
+    }, 1000);
+  }
+
+  function stopSleepTimer() {
+    if (sleepTimerId !== null) {
+      clearInterval(sleepTimerId);
+      sleepTimerId = null;
+    }
+    sleepSecondsLeft = 0;
+    updateSleepDisplay();
   }
 </script>
 
