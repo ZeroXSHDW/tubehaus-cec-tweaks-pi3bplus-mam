@@ -62,6 +62,13 @@ mute = False
 action = None         # "next"|"prev"|"play_pause"|"up"|"down"|"left"|"right"|"select"|"back"|"home"|"info"|None, returned once by /volume then cleared
 power_on = True       # TV power state (optimistic, updated by CEC messages)
 now_playing = None    # {"id":..., "title":..., "channel":..., "startedAt":...} set by extension
+settings = {          # user-configurable kiosk settings
+    "channel_ids": ["UCtqJjb-miZrlCYrQq4iXfgQ"],
+    "auto_standby_minutes": 0,
+    "channel_rotate_videos": 0,
+    "channel_rotate_minutes": 0,
+    "history_size": 50,
+}
 lock = threading.Lock()
 stop = threading.Event()
 
@@ -122,12 +129,14 @@ def debug(msg):
 
 
 def load():
-    global vol, mute
+    global vol, mute, settings
     try:
         with open(STATE_FILE) as f:
             d = json.load(f)
             vol = int(d.get("vol", DEFAULT_VOL))
             mute = bool(d.get("mute", False))
+            if isinstance(d.get("settings"), dict):
+                settings.update(d["settings"])
     except Exception:
         pass
 
@@ -135,7 +144,7 @@ def load():
 def save():
     try:
         with open(STATE_FILE, "w") as f:
-            json.dump({"vol": vol, "mute": mute}, f)
+            json.dump({"vol": vol, "mute": mute, "settings": settings}, f)
     except Exception:
         pass
 
@@ -314,7 +323,18 @@ class Handler(BaseHTTPRequestHandler):
                     "action": action,
                     "power_on": power_on,
                     "now_playing": now_playing,
+                    "settings": settings,
                 }).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self._cors()
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path == "/settings":
+            with lock:
+                body = json.dumps({"ok": True, "settings": settings}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self._cors()
@@ -353,6 +373,22 @@ class Handler(BaseHTTPRequestHandler):
                     mute = bool(data["mute"])
                 save()
                 body_out = json.dumps({"vol": vol, "mute": mute}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self._cors()
+            self.end_headers()
+            self.wfile.write(body_out)
+            return
+        if path == "/settings":
+            with lock:
+                if isinstance(data, dict):
+                    for k in ("channel_ids", "auto_standby_minutes",
+                              "channel_rotate_videos", "channel_rotate_minutes",
+                              "history_size"):
+                        if k in data:
+                            settings[k] = data[k]
+                    save()
+                body_out = json.dumps({"ok": True, "settings": settings}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self._cors()

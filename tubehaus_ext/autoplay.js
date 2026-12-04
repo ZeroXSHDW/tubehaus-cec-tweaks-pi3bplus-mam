@@ -466,6 +466,23 @@
     }
   }
 
+  function fetchSettings() {
+    return fetch('http://localhost:8765/settings', { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (d) {
+        var s = d.settings || {};
+        if (Array.isArray(s.channel_ids) && s.channel_ids.length) {
+          CHANNEL_IDS = s.channel_ids.slice();
+          if (channelIdx >= CHANNEL_IDS.length) channelIdx = 0;
+        }
+        if (typeof s.auto_standby_minutes === 'number') AUTO_STANDBY_MINUTES = s.auto_standby_minutes;
+        if (typeof s.channel_rotate_videos === 'number') CHANNEL_ROTATE_VIDEOS = s.channel_rotate_videos;
+        if (typeof s.channel_rotate_minutes === 'number') CHANNEL_ROTATE_MINUTES = s.channel_rotate_minutes;
+        if (typeof s.history_size === 'number') HISTORY_SIZE = s.history_size;
+      })
+      .catch(function () {});
+  }
+
   function check() {
     injectFullscreenStyle();
     if (!queue.length) {
@@ -627,21 +644,23 @@
 
   applySettings();
   injectFullscreenStyle();
-  loadStored();
-  setTimeout(check, 1500);
-  setInterval(check, 1500);
-  setInterval(pollVolume, 3000);
-  setInterval(syncVolumeToCEC, 5000);
-  setInterval(syncNowPlayingToCEC, 5000);
-  addEventListener('keydown', handleKey);
-  function backgroundFetch() {
-    if (!queue.length) fetchQueue();
-    setInterval(function () { fetchQueue(); }, MAX_AGE);
-  }
-  if (window.requestIdleCallback) requestIdleCallback(backgroundFetch, { timeout: 3000 });
-  else setTimeout(backgroundFetch, 3000);
+  fetchSettings().then(function () {
+    loadStored();
+    setTimeout(check, 1500);
+    setInterval(check, 1500);
+    setInterval(pollVolume, 3000);
+    setInterval(syncVolumeToCEC, 5000);
+    setInterval(syncNowPlayingToCEC, 5000);
+    addEventListener('keydown', handleKey);
+    function backgroundFetch() {
+      if (!queue.length) fetchQueue();
+      setInterval(function () { fetchQueue(); }, MAX_AGE);
+    }
+    if (window.requestIdleCallback) requestIdleCallback(backgroundFetch, { timeout: 3000 });
+    else setTimeout(backgroundFetch, 3000);
 
-  addEventListener('load', function () { setTimeout(check, 1000); });
+    addEventListener('load', function () { setTimeout(check, 1000); });
 
-  setTimeout(function () { location.reload(); }, 60 * 60 * 1000);
+    setTimeout(function () { location.reload(); }, 60 * 60 * 1000);
+  });
 })();

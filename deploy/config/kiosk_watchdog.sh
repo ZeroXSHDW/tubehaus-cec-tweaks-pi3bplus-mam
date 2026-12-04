@@ -15,13 +15,20 @@ log() {
 }
 
 # Function to find the default ALSA PCM card (dynamic, not hardcoded)
+# Prefers cards in RUNNING state (active playback), falls back to any card,
+# then to card 1 (vc4hdmi0 on Pi 4).
 find_default_pcm_card() {
-    local card
+    local card state best=""
     for card in /proc/asound/card*/pcm0p/sub0/status; do
         [ -f "$card" ] || continue
-        grep -q "^state:" "$card" 2>/dev/null && echo "$card" && return 0
+        state=$(grep -o "^state: [A-Z]*" "$card" 2>/dev/null)
+        if [ "$state" = "state: RUNNING" ]; then
+            echo "$card"
+            return 0
+        fi
+        if [ -z "$best" ]; then best="$card"; fi
     done
-    echo "/proc/asound/card1/pcm0p/sub0/status"
+    [ -n "$best" ] && echo "$best" || echo "/proc/asound/card1/pcm0p/sub0/status"
 }
 
 # Function to setup HDMI audio
@@ -88,19 +95,6 @@ check_tubehaus() {
     curl -s -f -o /dev/null -H "Accept: text/html" "http://localhost/channel/${CHANNEL_ID}" --max-time 5
 }
 
-# Function to find the default ALSA PCM card (dynamic, not hardcoded)
-find_default_pcm_card() {
-    # Try to find the default PCM playback device from /proc/asound
-    local card
-    for card in /proc/asound/card*/pcm0p/sub0/status; do
-        [ -f "$card" ] || continue
-        # Check if this subdevice is the default (state exists)
-        grep -q "^state:" "$card" 2>/dev/null && echo "$card" && return 0
-    done
-    # Fallback to card 1 (vc4hdmi0 on Pi 4)
-    echo "/proc/asound/card1/pcm0p/sub0/status"
-}
-
 # Function to check if HDMI audio is playing (PCM state RUNNING)
 check_audio_playing() {
     local st pcm
@@ -139,6 +133,43 @@ check_cec_volume_sane() {
             log "WARNING: Audio playing but CEC volume=$vol mute=$mute"
             return 1
         fi
+    fi
+    return 0
+}
+
+# Function to check if the video is actually progressing (not frozen)
+# Compares now_playing.id and currentTime over time; if the same video has
+# been playing for VIDEO_FROZEN_THRESHOLD seconds without progress, restart.
+check_video_progress() {
+    local status np_id np_time np_paused
+    status=$(curl -s -f http://localhost:8765/status --max-time 3 2>/dev/null) || return 0
+    np_id=$(echo "$status" | python3 -c "import sys,json; d=json.load(sys.stdin); print((d.get('now_playing') or {}).get('id',''))" 2>/dev/null)
+    np_time=$(echo "$status" | python3 -c "import sys,json; d=json.load(sys.stdin); print(int((d.get('now_playing') or {}).get('currentTime',0)))" 2>/dev/null)
+    np_paused=$(echo "$status" | python3 -c "import sys,json; d=json.load(sys.stdin); print((d.get('now_playing') or {}).get('paused',True))" 2>/dev/null)
+
+    [ -z "$np_id" ] && return 0  # no now-playing data, skip
+
+    if [ "$np_id" = "$last_np_id" ] && [ "$np_paused" != "True" ]; then
+        if [ "$np_time" -gt "$last_np_time" ] 2>/dev/null; then
+            # Video is progressing, reset frozen timer
+            video_frozen_since=0
+            last_np_time="$np_time"
+        elif [ "$video_frozen_since" -eq 0 ]; then
+            video_frozen_since=$now
+        elif [ $((now - video_frozen_since)) -ge $VIDEO_FROZEN_THRESHOLD ]; then
+            log "VIDEO FROZEN: same video ${np_id:0:11} at ${np_time}s for $VIDEO_FROZEN_THRESHOLD s, restarting kiosk..."
+            restart_session
+            video_frozen_since=0
+            last_np_id=""
+            last_np_time=0
+            sleep 8
+            return 1  # signal restart happened
+        fi
+    else
+        # Different video or paused, reset
+        video_frozen_since=0
+        last_np_id="$np_id"
+        last_np_time="$np_time"
     fi
     return 0
 }
@@ -222,8 +253,12 @@ check_disk_space() {
 # Main loop
 CHECK_INTERVAL=5
 AUDIO_FROZEN_THRESHOLD=180   # 3 min of silent audio while Chromium up = frozen
+VIDEO_FROZEN_THRESHOLD=300   # 5 min of same video without progress = frozen
 CEC_CHECK_INTERVAL=60        # Check CEC bridge every 60s
 audio_silent_since=0
+video_frozen_since=0
+last_np_id=""
+last_np_time=0
 last_check=0
 last_cec_check=0
 last_thermal_check=0
@@ -264,7 +299,14 @@ while true; do
             continue
         fi
     fi
-    
+
+    # Check video progress: if same video not advancing for too long, frozen
+    if check_video_progress; then
+        :
+    else
+        continue  # restart_session was already called inside check_video_progress
+    fi
+
     # Check CEC volume bridge periodically
     if [ $((now - last_cec_check)) -ge $CEC_CHECK_INTERVAL ]; then
         if ! check_cec_bridge; then
