@@ -123,6 +123,13 @@ except:
 "
 }
 
+# Function to check network connectivity (YouTube reachable = playback works)
+check_network() {
+    # Quick DNS + TCP check to YouTube (port 443)
+    timeout 5 bash -c '</dev/tcp/www.youtube.com/443' 2>/dev/null || return 1
+    return 0
+}
+
 # Function to check if CEC volume is sane (not muted/zero when playing)
 check_cec_volume_sane() {
     local vol mute
@@ -269,7 +276,9 @@ last_check=0
 last_cec_check=0
 last_thermal_check=0
 last_disk_check=0
+last_network_check=0
 cec_failures=0
+network_failures=0
 DISK_WARN_GB=1
 
 while true; do
@@ -347,6 +356,22 @@ while true; do
     if [ $((now - last_disk_check)) -ge 300 ]; then
         check_disk_space
         last_disk_check=$now
+    fi
+
+    # Check network connectivity every 30 seconds (YouTube reachable = playback works)
+    if [ $((now - last_network_check)) -ge 30 ]; then
+        if ! check_network; then
+            network_failures=$((network_failures + 1))
+            log "Network check failed ($network_failures/3)"
+            if [ $network_failures -ge 3 ]; then
+                log "Network down for $((30 * 3))s, restarting kiosk session..."
+                restart_session
+                network_failures=0
+            fi
+        else
+            network_failures=0
+        fi
+        last_network_check=$now
     fi
 
     # Check TubeHaus (log only) and re-apply audio periodically
