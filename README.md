@@ -786,16 +786,25 @@ This fork includes tweaks for running TubeHaus as a **Pi 4 TV kiosk** with HDMI-
 - **Kiosk watchdog** (`deploy/config/kiosk_watchdog.sh`) — restarts Chromium/X11/CEC bridge if they die
 - **Thermal throttling** — `/api/p/thermal/quality` endpoint for watchback-driven quality reduction
 
-### Install on Pi 4
+### Install on Pi 4 (one command)
+
+The fastest way is the kiosk install script — it clones the repo, starts TubeHaus,
+configures CEC, installs systemd services, and sets up the X11 + Chromium kiosk session:
+
+```bash
+curl -L https://raw.githubusercontent.com/ZeroXSHDW/tubehaus/main/deploy/config/install-kiosk.sh | bash
+```
+
+Or do it manually:
 
 ```bash
 # 1. Clone this repo
 git clone https://github.com/ZeroXSHDW/tubehaus.git
 cd tubehaus
 
-# 2. Copy env and set kiosk options
-cp deploy/config/tubehaus.env.example .env
-# Edit .env: TUBEHAUS_AUTH=none, TUBEHAUS_MAX_HEIGHT=720, TUBEHAUS_PREFETCH=2
+# 2. Copy env (Pi 4 kiosk defaults: no auth, 720p max, prefetch 2)
+cp .env.example .env
+# Edit .env if needed (TUBEHAUS_SITE, TUBEHAUS_NAME, TUBEHAUS_CHANNEL)
 
 # 3. Start TubeHaus
 docker compose up -d
