@@ -1,0 +1,23 @@
+[Unit]
+Description=TubeHaus CEC Volume Bridge
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=user
+WorkingDirectory=/home/user
+ExecStart=/usr/bin/python3 /home/user/cec_volume.py
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+# Ensure CEC device access
+SupplementaryGroups=video render
+
+# Wait for HDMI/CEC to be ready and port to be free
+ExecStartPre=/bin/sleep 5
+
+[Install]
+WantedBy=multi-user.target

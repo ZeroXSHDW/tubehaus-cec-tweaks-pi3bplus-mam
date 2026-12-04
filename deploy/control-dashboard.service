@@ -1,0 +1,20 @@
+[Unit]
+Description=TubeHaus Control Dashboard Server
+After=network-online.target tubehaus-cec-volume.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=user
+WorkingDirectory=/home/user
+ExecStart=/usr/bin/python3 /home/user/tubehaus-cec-tweaks/deploy/config/control-server.py
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+# Dashboard binds to 0.0.0.0:8766 so it's reachable from other devices on the LAN
+Environment="CONTROL_PORT=8766"
+
+[Install]
+WantedBy=multi-user.target

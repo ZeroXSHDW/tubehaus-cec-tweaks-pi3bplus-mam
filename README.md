@@ -775,6 +775,48 @@ docker compose restart tubehaus
 2. Install TubeHaus on the new server with the same `.env`
 3. Restore `ytlib.json`, then point your DNS at the new server
 
+## Raspberry Pi 4 Kiosk Tweaks
+
+This fork includes tweaks for running TubeHaus as a **Pi 4 TV kiosk** with HDMI-CEC remote control:
+
+- **CEC volume bridge** (`cec_volume.py`) — TV remote volume/mute/track keys control software volume; HTTP API on `:8765`
+- **Autoplay extension** (`tubehaus_ext/`) — plays channels back-to-back, persists queue across reboots
+- **Control dashboard** (`deploy/config/control-dashboard.html`) — glass-themed web UI on `:8766` for volume, playback, TV navigation
+- **TV auto-connect** (`deploy/config/cec-auto-connect.sh`) — detects CEC adapter, installs udev rules, systemd override
+- **Kiosk watchdog** (`deploy/config/kiosk_watchdog.sh`) — restarts Chromium/X11/CEC bridge if they die
+- **Thermal throttling** — `/api/p/thermal/quality` endpoint for watchback-driven quality reduction
+
+### Install on Pi 4
+
+```bash
+# 1. Clone this repo
+git clone https://github.com/ZeroXSHDW/tubehaus.git
+cd tubehaus
+
+# 2. Copy env and set kiosk options
+cp deploy/config/tubehaus.env.example .env
+# Edit .env: TUBEHAUS_AUTH=none, TUBEHAUS_MAX_HEIGHT=720, TUBEHAUS_PREFETCH=2
+
+# 3. Start TubeHaus
+docker compose up -d
+
+# 4. Run CEC auto-connect (detects adapter, sets up udev + systemd)
+sudo bash deploy/config/cec-auto-connect.sh
+
+# 5. Install systemd services
+sudo cp deploy/tubehaus-cec-volume.service /etc/systemd/system/
+sudo cp deploy/control-dashboard.service /etc/systemd/system/
+sudo cp deploy/kiosk-watchdog.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now tubehaus-cec-volume tubehaus-control-dashboard tubehaus-kiosk-watchdog
+
+# 6. Copy X11 + Chromium kiosk config
+cp deploy/config/xinitrc ~/.xinitrc
+cp deploy/config/bash_profile ~/.bash_profile
+```
+
+Your personal preferences (channel list, theme, quality) go in the **private repo** `ZeroXSHDW/tubehaus-cec-tweaks` (`user-config/preferences.env`) — not here.
+
 ## Troubleshooting
 
 Start with the self-check. It tests every piece TubeHaus depends on and prints one line each:

@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TubeHaus Kiosk Control</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  /* Animated glass background */
+  body {
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    color: #e8eaed;
+    padding: 24px;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    background:
+      radial-gradient(circle at 20% 30%, rgba(63, 81, 181, 0.18) 0%, transparent 45%),
+      radial-gradient(circle at 80% 70%, rgba(233, 30, 99, 0.15) 0%, transparent 45%),
+      linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #0f172a 100%);
+    background-attachment: fixed;
+    overflow-x: hidden;
+  }
+
+  h1 {
+    margin-bottom: 8px;
+    font-size: 1.75rem;
+    letter-spacing: -0.5px;
+    background: linear-gradient(to right, #fff, #a5b4fc);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 2px 4px rgba(0,0,0,0.4));
+  }
+
+  .subtitle {
+    font-size: 0.85rem;
+    color: #94a3b8;
+    margin-bottom: 30px;
+    font-weight: 400;
+  }
+
+  /* Glass card */
+  .card {
+    background: rgba(255, 255, 255, 0.06);
+    backdrop-filter: blur(16px) saturate(1.4);
+    -webkit-backdrop-filter: blur(16px) saturate(1.4);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 16px;
+    padding: 22px;
+    margin-bottom: 20px;
+    width: 100%;
+    max-width: 640px;
+    box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+    position: relative;
+    overflow: hidden;
+  }
+
+  .card::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    pointer-events: none;
+    border-radius: 16px;
+    padding: 1px;
+    background: linear-gradient(135deg, rgba(255,255,255,0.4), rgba(168, 85, 247, 0.25));
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: destination-out;
+    mask-composite: exclude;
+  }
+
+  .card h2 {
+    font-size: 0.9rem;
+    margin-bottom: 14px;
+    color: #cbd5e1;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* Status row */
+  .status-row { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+  .status-item {
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 10px;
+    padding: 10px 14px;
+    min-width: 110px;
+    text-align: center;
+    flex: 1;
+  }
+  .status-item .label { font-size: 0.72rem; color: #94a3b8; margin-bottom: 4px; }
+  .status-item .value { font-size: 1.15rem; font-weight: 700; margin-top: 2px; }
+  .value.ok { color: #4ade80; }
+  .value.bad { color: #f87171; }
+  .value.warn { color: #fbbf24; }
+
+  .refresh { font-size: 0.7rem; color: #64748b; margin-top: 4px; }
+
+  /* Buttons */
+  .btn-group { display: grid; gap: 10px; margin-top: 8px; }
+  .btn-grid-5 { grid-template-columns: repeat(5, 1fr); }
+  .btn-grid-4 { grid-template-columns: repeat(4, 1fr); }
+
+  button {
+    background: rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #e2e8f0;
+    padding: 12px 14px;
+    border-radius: 10px;
+    font-size: 0.9rem;
+    cursor: pointer;
+    transition: all 0.18s ease;
+    font-weight: 500;
+  }
+  button:hover {
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.30);
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+  }
+  button:active { transform: translateY(0); background: rgba(255,255,255,0.10); }
+
+  button.primary { background: linear-gradient(135deg, #3b82f6, #2563eb); border-color: #3b82f6; color: #fff; }
+  button.primary:hover { background: linear-gradient(135deg, #60a5fa, #3b82f6); border-color: #60a5fa; }
+  button.danger { background: linear-gradient(135deg, #ef4444, #dc2626); border-color: #ef4444; color: #fff; }
+  button.danger:hover { background: linear-gradient(135deg, #f87171, #ef4444); border-color: #f87171; }
+  button.small { padding: 8px 10px; font-size: 0.82rem; }
+
+  /* Volume slider */
+  .vol-group { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+  input[type=range] { flex: 1; accent-color: #3b82f6; height: 6px; border-radius: 3px; cursor: pointer; }
+  .vol-label { min-width: 44px; font-size: 0.9rem; text-align: right; font-variant-numeric: tabular-nums; }
+
+  /* TV Remote Navigation D-pad */
+  .nav-card h2 { color: #f472b6; }
+  .nav-row { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 8px; }
+  .nav-grid { display: grid; grid-template-columns: repeat(3, 56px); gap: 10px; margin: 8px 0; }
+  .nav-btn {
+    width: 56px; height: 56px; border-radius: 50%;
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.14);
+    color: #e2e8f0;
+    font-size: 1.35rem;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+  }
+  .nav-btn:hover { background: rgba(255,255,255,0.16); border-color: rgba(255,255,255,0.30); transform: scale(1.05); }
+  .center-btn {
+    width: 56px; height: 56px; border-radius: 50%;
+    background: linear-gradient(135deg, #a855f7, #7c3aed);
+    border: 1px solid #a855f7; color: #fff; font-size: 1.35rem;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+  }
+  .center-btn:hover { background: linear-gradient(135deg, #c084fc, #8b5cf6); border-color: #c084fc; transform: scale(1.05); }
+
+  .hint { font-size: 0.75rem; color: #94a3b8; margin-top: 8px; line-height: 1.4; }
+
+  /* Responsive */
+  @media (max-width: 480px) {
+    body { padding: 14px; }
+    .btn-grid-5 { grid-template-columns: repeat(3, 1fr); }
+    .btn-grid-4 { grid-template-columns: repeat(2, 1fr); }
+    .nav-grid { grid-template-columns: repeat(3, 48px); gap: 8px; }
+    .nav-btn { width: 48px; height: 48px; font-size: 1.15rem; }
+    .center-btn { width: 48px; height: 48px; font-size: 1.15rem; }
+  }
+</style>
+</head>
+<body>
+
+<h1>TubeHaus Kiosk</h1>
+<div class="subtitle">CEC TV remote control &mdash; glass theme</div>
+
+<!-- Status -->
+<div class="card">
+  <h2>&#128226; Bridge Status</h2>
+  <div class="status-row">
+    <div class="status-item">
+      <div class="label">CEC Bridge</div>
+      <div class="value ok" id="bridgeStatus">checking...</div>
+    </div>
+    <div class="status-item">
+      <div class="label">Volume</div>
+      <div class="value" id="volValue">--</div>
+    </div>
+    <div class="status-item">
+      <div class="label">Mute</div>
+      <div class="value" id="muteValue">--</div>
+    </div>
+    <div class="status-item">
+      <div class="label">TV Power</div>
+      <div class="value" id="powerValue">--</div>
+    </div>
+    <div class="status-item">
+      <div class="label">VPN / WARP</div>
+      <div class="value" id="vpnValue">--</div>
+    </div>
+    <div class="status-item">
+      <div class="label">Pending Action</div>
+      <div class="value" id="actionValue">—</div>
+    </div>
+  </div>
+  <div class="refresh" id="refreshTime">—</div>
+</div>
+
+<!-- Now Playing -->
+<div class="card">
+  <h2>&#128249; Now Playing</h2>
+  <div class="status-row">
+    <div class="status-item" style="min-width: 200px">
+      <div class="label">Title</div>
+      <div class="value" id="npTitle" style="font-size: 0.95rem">—</div>
+    </div>
+    <div class="status-item" style="min-width: 140px">
+      <div class="label">Channel</div>
+      <div class="value" id="npChannel" style="font-size: 0.95rem">—</div>
+    </div>
+    <div class="status-item">
+      <div class="label">Progress</div>
+      <div class="value" id="npProgress">—</div>
+    </div>
+  </div>
+</div>
+
+<!-- Volume -->
+<div class="card">
+  <h2>&#128266; Volume</h2>
+  <div class="vol-group">
+    <input type="range" id="volSlider" min="0" max="100" step="1">
+    <span class="vol-label" id="volSliderVal">--%</span>
+  </div>
+  <div class="btn-group btn-grid-5">
+    <button class="small" onclick="setMute(true)">Mute</button>
+    <button class="small" onclick="setMute(false)">Unmute</button>
+    <button class="small" onclick="setVol(0)">0%</button>
+    <button class="small" onclick="setVol(40)">40%</button>
+    <button class="small" onclick="setVol(75)">75%</button>
+  </div>
+</div>
+
+<!-- Playback -->
+<div class="card">
+  <h2>&#9200; Playback</h2>
+  <div class="btn-group btn-grid-4">
+    <button class="primary" onclick="actionNext()">Next Video</button>
+    <button class="primary" onclick="actionPrev()">Previous Video</button>
+    <button onclick="actionPlayPause()">Play / Pause</button>
+    <button class="danger" onclick="powerOff()">TV Standby</button>
+    <button onclick="inputSwitch()">Switch Input to Pi</button>
+  </div>
+</div>
+
+<!-- TV Remote Navigation -->
+<div class="card nav-card">
+  <h2>&#128423; TV Remote Navigation</h2>
+  <div class="nav-row">
+    <div class="nav-grid">
+      <div></div>
+      <button class="nav-btn" onclick="actionUp()">&#9650;</button>
+      <div></div>
+    </div>
+    <div class="nav-grid">
+      <button class="nav-btn" onclick="actionLeft()">&#9664;</button>
+      <button class="center-btn" onclick="actionSelect()">&#10003;</button>
+      <button class="nav-btn" onclick="actionRight()">&#9654;</button>
+    </div>
+    <div class="nav-grid">
+      <div></div>
+      <button class="nav-btn" onclick="actionDown()">&#9660;</button>
+      <div></div>
+    </div>
+  </div>
+  <div class="btn-group btn-grid-3">
+    <button class="small" onclick="actionBack()">Back</button>
+    <button class="small" onclick="actionHome()">Home</button>
+    <button class="small" onclick="actionInfo()">Info</button>
+  </div>
+  <p class="hint">TV remote number keys 1&ndash;9 jump to a playlist channel; 0 cycles to the next channel.</p>
+</div>
+
+<script>
+  var BASE = 'http://localhost:8765';
+  var volSlider = document.getElementById('volSlider');
+  var volSliderVal = document.getElementById('volSliderVal');
+  var ignoringSlider = false;
+
+  function updateStatus(d) {
+    var ok = d.ok === true;
+    document.getElementById('bridgeStatus').textContent = ok ? 'online' : 'offline';
+    document.getElementById('bridgeStatus').className = 'value ' + (ok ? 'ok' : 'bad');
+    document.getElementById('volValue').textContent = (typeof d.vol === 'number') ? d.vol + '%' : '--';
+    document.getElementById('muteValue').textContent = d.mute === true ? 'yes' : 'no';
+    document.getElementById('muteValue').className = 'value ' + (d.mute === true ? 'warn' : 'ok');
+    document.getElementById('powerValue').textContent = d.power_on === true ? 'on' : 'off';
+    document.getElementById('powerValue').className = 'value ' + (d.power_on === true ? 'ok' : 'bad');
+    document.getElementById('actionValue').textContent = d.action ? d.action : '—';
+    document.getElementById('refreshTime').textContent = 'Updated ' + new Date().toLocaleTimeString();
+    if (!ignoringSlider && typeof d.vol === 'number') {
+      volSlider.value = d.vol;
+      volSliderVal.textContent = d.vol + '%';
+    }
+  }
+
+  function fetchVpnStatus() {
+    fetch('http://localhost:8765/health', { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (d) {
+        var warp = d.warp || 'off';
+        var el = document.getElementById('vpnValue');
+        el.textContent = warp === 'on' ? 'on' : 'off';
+        el.className = 'value ' + (warp === 'on' ? 'ok' : 'bad');
+      })
+      .catch(function () {
+        var el = document.getElementById('vpnValue');
+        el.textContent = '—';
+        el.className = 'value';
+      });
+  }
+
+  function updateNowPlayingUI(np) {
+    if (!np || !np.id) {
+      document.getElementById('npTitle').textContent = '—';
+      document.getElementById('npChannel').textContent = '—';
+      document.getElementById('npProgress').textContent = '—';
+      return;
+    }
+    document.getElementById('npTitle').textContent = np.title || '—';
+    document.getElementById('npChannel').textContent = np.channel || '—';
+    var cur = np.currentTime || 0;
+    var dur = np.duration || 0;
+    var pct = dur > 0 ? Math.round((cur / dur) * 100) : 0;
+    document.getElementById('npProgress').textContent = pct + '%';
+  }
+
+  function fetchStatus() {
+    fetch(BASE + '/volume', { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .then(updateStatus)
+      .catch(function () {
+        document.getElementById('bridgeStatus').textContent = 'offline';
+        document.getElementById('bridgeStatus').className = 'value bad';
+      });
+  }
+
+  function fetchNowPlaying() {
+    fetch(BASE + '/now-playing', { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (d) {
+        updateNowPlayingUI(d.now_playing);
+      })
+      .catch(function () {});
+  }
+
+  function api(method, path, body) {
+    var opts = { method: method, cache: 'no-store' };
+    if (body) { opts.headers = { 'Content-Type': 'application/json' }; opts.body = JSON.stringify(body); }
+    return fetch(BASE + path, opts);
+  }
+
+  function setVol(v) {
+    ignoringSlider = true;
+    api('POST', '/volume/set', { vol: v, mute: false })
+      .then(function () { return fetch(BASE + '/volume', { cache: 'no-store' }); })
+      .then(function (r) { return r.json(); })
+      .then(updateStatus)
+      .finally(function () { ignoringSlider = false; });
+  }
+
+  function setMute(m) {
+    api('POST', '/volume/set', { mute: m })
+      .then(function () { return fetch(BASE + '/volume', { cache: 'no-store' }); })
+      .then(function (r) { return r.json(); })
+      .then(updateStatus);
+  }
+
+  function actionNext() { api('POST', '/action/next').then(fetchStatus); }
+  function actionPrev() { api('POST', '/action/prev').then(fetchStatus); }
+  function actionPlayPause() { api('POST', '/action/play_pause').then(fetchStatus); }
+  function actionUp() { api('POST', '/action/up').then(fetchStatus); }
+  function actionDown() { api('POST', '/action/down').then(fetchStatus); }
+  function actionLeft() { api('POST', '/action/left').then(fetchStatus); }
+  function actionRight() { api('POST', '/action/right').then(fetchStatus); }
+  function actionSelect() { api('POST', '/action/select').then(fetchStatus); }
+  function actionBack() { api('POST', '/action/back').then(fetchStatus); }
+  function actionHome() { api('POST', '/action/home').then(fetchStatus); }
+  function actionInfo() { api('POST', '/action/info').then(fetchStatus); }
+  function powerOff() { if (confirm('Send CEC standby to TV?')) { api('POST', '/power/off').then(fetchStatus); } }
+  function inputSwitch() { api('POST', '/input/switch').then(fetchStatus); }
+
+  volSlider.addEventListener('input', function () {
+    volSliderVal.textContent = this.value + '%';
+  });
+  volSlider.addEventListener('change', function () {
+    setVol(+this.value);
+  });
+
+  fetchStatus();
+  fetchNowPlaying();
+  fetchVpnStatus();
+  setInterval(fetchStatus, 3000);
+  setInterval(fetchNowPlaying, 5000);
+  setInterval(fetchVpnStatus, 10000);
+</script>
+
+</body>
+</html>
